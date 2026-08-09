@@ -4,6 +4,7 @@
 #include <driver/spi_slave.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include "../encoder/rotary_encoder.h"
 
 // Định nghĩa chân SPI Slave trên ESP32-C5
 #define C5_PIN_SCK        6   // Nối sang GPIO 2 của RP2350
@@ -27,6 +28,11 @@ struct SystemTelemetryPacket {
     int8_t      wifi_rssi;
     char        wifi_ssid[24];
     char        ip_addr[16];
+    
+    // Bổ sung sự kiện Núm vặn EC11
+    int8_t      encoder_delta;        // +/- 1 nấc xoay
+    uint8_t     encoder_button_event; // 0=None, 1=Click, 2=Double, 3=Hold
+
     uint8_t     task_count;
     ProcessItem tasks[10];
 };
@@ -37,10 +43,7 @@ public:
     void begin();
     void loop();
 
-    // Cập nhật dữ liệu Telemetry mới nhất từ SSH để chuẩn bị gửi sang RP2350
     void updateTelemetry(const SystemTelemetryPacket& packet);
-
-    // Kéo chân IRQ xuống LOW báo cho RP2350 biết có gói tin mới
     void notifyRP2350();
 
 private:

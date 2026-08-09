@@ -41,6 +41,11 @@ struct SystemTelemetryPacket {
     int8_t      wifi_rssi;
     char        wifi_ssid[24];
     char        ip_addr[16];
+    
+    // Bổ sung sự kiện Núm vặn EC11
+    int8_t      encoder_delta;        // +/- 1 nấc xoay
+    uint8_t     encoder_button_event; // 0=None, 1=Click, 2=Double, 3=Hold
+
     uint8_t     task_count;     // Số lượng task (Tối đa 10)
     ProcessItem tasks[10];
 };

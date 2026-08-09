@@ -103,7 +103,24 @@ void core1_entry_loop() {
         // Nếu ESP32 kéo chân IRQ hoặc định kỳ mỗi 500ms -> Kéo dữ liệu Telemetry về
         if (SPIBridge.isDataReady() || (now - lastSPIPollTime >= 500)) {
             lastSPIPollTime = now;
-            SPIBridge.fetchTelemetry(&g_telemetry_data);
+            if (SPIBridge.fetchTelemetry(&g_telemetry_data)) {
+                // Xử lý sự kiện Xoay Núm Vô Cấp EC11 (Mỗi nấc xoay điều chỉnh 5°C nhiệt độ trạm hàn)
+                if (g_telemetry_data.encoder_delta != 0) {
+                    SolderingTelemetry telem = GootController.getTelemetry();
+                    int16_t newTarget = telem.targetTempC + (g_telemetry_data.encoder_delta * 5);
+                    if (newTarget < 100) newTarget = 100;
+                    if (newTarget > 450) newTarget = 450;
+                    GootController.setTargetTemperature(newTarget);
+                }
+
+                // Xử lý sự kiện Nút nhấn tích hợp trên núm vặn
+                if (g_telemetry_data.encoder_button_event == 1) { // Click đơn: Bật/Tắt gia nhiệt
+                    SolderingTelemetry telem = GootController.getTelemetry();
+                    GootController.setHeaterState(telem.state == SolderingState::OFF);
+                } else if (g_telemetry_data.encoder_button_event == 3) { // Nhấn giữ: Kích hoạt Boost +50°C
+                    GootController.triggerBoost(50, 30000);
+                }
+            }
         }
 
         // D. Render đồ thị & Cập nhật biến số lên DWIN 7" (Tốc độ 60 FPS = 16ms)

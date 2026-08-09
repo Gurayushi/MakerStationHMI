@@ -58,9 +58,18 @@ Tài liệu này hướng dẫn chi tiết sơ đồ chân, đường truyền b
 | | `GPIO 9 (UART1 RX)` | $\longleftarrow$ | ESP32 `TX0` | Phản hồi Handshake Bootloader |
 | | `GPIO 20` | $\longrightarrow$ | ESP32 `EN` | Kéo LOW để Reset chip ESP32 |
 | | `GPIO 21` | $\longrightarrow$ | ESP32 `GPIO 9` | Kéo LOW để đưa ESP32 vào ROM Bootloader |
-| **ESP32 Nạp SWD RP2350** | ESP32 `GPIO 4` | $\longrightarrow$ | RP2350 `SWCLK` | Xung nạp ARM SWD Clock không dây |
-| | ESP32 `GPIO 5` | $\longleftrightarrow$ | RP2350 `SWDIO` | Dữ liệu nạp ARM SWD Data 2 chiều |
-| | ESP32 `GPIO 6` | $\longrightarrow$ | RP2350 `RUN` | Kéo LOW để Reset & Halt CPU RP2350 |
+| **ESP32 Nạp SWD RP2350** | ESP32 `GPIO 14` | $\longrightarrow$ | RP2350 `SWCLK` | Xung nạp ARM SWD Clock không dây |
+| | ESP32 `GPIO 15` | $\longleftrightarrow$ | RP2350 `SWDIO` | Dữ liệu nạp ARM SWD Data 2 chiều |
+| | ESP32 `GPIO 11` | $\longrightarrow$ | RP2350 `RUN` | Kéo LOW để Reset & Halt CPU RP2350 |
+
+### 3. Đấu Nối Núm Vặn Vô Cấp (EC11 Incremental Rotary Encoder vào ESP32-C5):
+| Chân Núm Vặn EC11 | Tên Tín Hiệu | Chân ESP32-C5 | Chức Năng Hoạt Động |
+| :--- | :--- | :--- | :--- |
+| **Chân A (CLK)** | `ENCODER_CLK` | **GPIO 4** | Pha A (Ngắt sườn xung đếm góc xoay quadrature) |
+| **Chân B (DT)** | `ENCODER_DT` | **GPIO 5** | Pha B (Xác định chiều quay Thuận/Nghịch) |
+| **Chân SW (Button)** | `ENCODER_SW` | **GPIO 8** | Nút nhấn tích hợp (Active LOW, kéo trở Pull-up nội) |
+| **Chân + (VCC)** | `VCC` | **+3.3V** | Cấp nguồn 3.3V |
+| **Chân GND** | `GND` | **GND** | Nối chung Mass hệ thống |
 
 ---
 
