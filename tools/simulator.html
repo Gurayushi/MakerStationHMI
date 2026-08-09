@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <title>MakerStation HMI - Web UI Simulator (1024x600)</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+        body {
+            background-color: #0d0d17;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            color: #f3f4f6;
+            padding: 20px;
+            overflow-x: hidden;
+        }
+        h1 { color: #bc39fa; margin-bottom: 5px; font-size: 24px; text-shadow: 0 0 10px rgba(188, 57, 250, 0.5); }
+        p.subtitle { color: #a78bfa; margin-bottom: 15px; font-size: 14px; }
+        
+        #screen-wrapper {
+            position: relative;
+            width: 1024px;
+            height: 600px;
+            background-color: #030307;
+            border: 2px solid #8b5cf6;
+            box-shadow: 0 0 30px rgba(139, 92, 246, 0.3), inset 0 0 15px rgba(0,0,0,0.8);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+
+        #header-bar {
+            position: absolute;
+            top: 0; left: 0; width: 1024px; height: 50px;
+            background: linear-gradient(90deg, #06060c 0%, #111122 100%);
+            border-bottom: 1px solid #8b5cf6;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 20px;
+            z-index: 10;
+        }
+        #header-title { font-size: 18px; font-weight: bold; color: #f3f4f6; letter-spacing: 1px; }
+        .header-actions { display: flex; gap: 10px; }
+        .nav-btn {
+            background: rgba(30, 30, 47, 0.8);
+            border: 1px solid #8b5cf6;
+            color: #f3f4f6;
+            padding: 6px 16px;
+            font-size: 13px;
+            font-weight: bold;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .nav-btn:hover { background: #bc39fa; color: white; box-shadow: 0 0 10px #bc39fa; }
+
+        #content-area {
+            position: absolute;
+            top: 50px; left: 0; width: 1024px; height: 550px;
+            padding: 15px 20px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* Right-Side Drawer */
+        #drawer {
+            position: absolute;
+            top: 0; right: -300px;
+            width: 300px; height: 600px;
+            background: rgba(6, 6, 12, 0.96);
+            border-left: 2px solid #bc39fa;
+            backdrop-filter: blur(10px);
+            box-shadow: -10px 0 25px rgba(0,0,0,0.8);
+            transition: right 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            z-index: 100;
+            display: flex;
+            flex-direction: column;
+            padding: 20px 0;
+        }
+        #drawer.open { right: 0; }
+        .drawer-header {
+            padding: 0 20px 15px;
+            font-size: 16px;
+            font-weight: bold;
+            color: #bc39fa;
+            border-bottom: 1px solid rgba(139, 92, 246, 0.3);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .drawer-list { list-style: none; overflow-y: auto; flex: 1; padding: 10px 0; }
+        .drawer-item {
+            padding: 12px 20px;
+            font-size: 14px;
+            color: #f3f4f6;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            transition: all 0.2s;
+            border-left: 3px solid transparent;
+        }
+        .drawer-item:hover, .drawer-item.active {
+            background: rgba(188, 57, 250, 0.15);
+            color: #bc39fa;
+            border-left: 3px solid #bc39fa;
+            padding-left: 25px;
+        }
+        .drawer-handle-zone {
+            position: absolute;
+            top: 50px; right: 0; width: 30px; height: 550px;
+            z-index: 50;
+            cursor: pointer;
+            background: linear-gradient(90deg, transparent, rgba(188, 57, 250, 0.15));
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #8b5cf6;
+            font-size: 18px;
+            transition: all 0.2s;
+        }
+        .drawer-handle-zone:hover { background: rgba(188, 57, 250, 0.3); color: #bc39fa; }
+
+        /* Page Layout Styles */
+        .card {
+            background: rgba(6, 6, 12, 0.7);
+            border: 1px solid rgba(139, 92, 246, 0.4);
+            border-radius: 8px;
+            padding: 15px;
+        }
+        .cyber-btn {
+            background: #1e1e2f;
+            border: 1px solid #8b5cf6;
+            color: #f3f4f6;
+            padding: 8px 16px;
+            border-radius: 4px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .cyber-btn:hover { background: #8b5cf6; box-shadow: 0 0 10px #8b5cf6; }
+        .danger-btn { background: #dc2626; border-color: #ef4444; }
+        .danger-btn:hover { background: #ef4444; box-shadow: 0 0 10px #ef4444; }
+
+        /* Table & Task Styles */
+        .task-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 6px 12px;
+            font-size: 13px;
+            font-family: monospace;
+            border-bottom: 1px solid rgba(139, 92, 246, 0.15);
+            cursor: pointer;
+            transition: background 0.15s;
+            position: relative;
+        }
+        .task-row:hover { background: rgba(188, 57, 250, 0.15); }
+        .task-row.pressing {
+            background: rgba(188, 57, 250, 0.35);
+            border-left: 4px solid #bc39fa;
+        }
+
+        /* Action Pop-up Modal */
+        #action-modal {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(3, 3, 7, 0.85);
+            backdrop-filter: blur(8px);
+            z-index: 200;
+            display: none;
+            justify-content: center;
+            align-items: center;
+        }
+        #action-modal.show { display: flex; }
+        .modal-box {
+            background: #0d0d17;
+            border: 2px solid #bc39fa;
+            box-shadow: 0 0 30px rgba(188, 57, 250, 0.5);
+            border-radius: 8px;
+            width: 480px;
+            padding: 25px;
+            text-align: center;
+        }
+        .progress-bar-hold {
+            width: 100%;
+            height: 4px;
+            background: #1e1e2f;
+            margin-top: 15px;
+            overflow: hidden;
+            border-radius: 2px;
+        }
+        .progress-fill {
+            height: 100%;
+            width: 0%;
+            background: #bc39fa;
+            transition: width 0.8s linear;
+        }
+    </style>
+</head>
+<body>
+    <h1>⚡ MakerStation HMI - Lab Station Console</h1>
+    <p class="subtitle">Mô phỏng 9 trang DWIN 7" (1024x600). Nhấn giữ 0.8s vào bất kỳ Task nào ở Page 7 để bật Pop-up Kill/Restart!</p>
+
+    <div id="screen-wrapper">
+        <!-- Global Header -->
+        <div id="header-bar">
+            <div id="header-title">Page 0: Dashboard Home</div>
+            <div class="header-actions">
+                <button class="nav-btn" onclick="toggleDrawer()">☰ MENU</button>
+                <button class="nav-btn" onclick="goBack()">&lt; BACK</button>
+                <button class="nav-btn" onclick="loadPage(0)">HOME</button>
+            </div>
+        </div>
+
+        <!-- Dynamic Content Canvas -->
+        <div id="content-area"></div>
+
+        <!-- Right-side Swipe Handle Zone -->
+        <div class="drawer-handle-zone" onclick="toggleDrawer()">‹</div>
+
+        <!-- Navigation Drawer (9 Pages) -->
+        <div id="drawer">
+            <div class="drawer-header">
+                <span>MAKERSTATION LAB</span>
+                <span style="cursor:pointer;" onclick="toggleDrawer()">✕</span>
+            </div>
+            <ul class="drawer-list">
+                <li class="drawer-item" onclick="loadPage(0)">📊 Page 0: Dashboard & Weather</li>
+                <li class="drawer-item" onclick="loadPage(1)">📈 Page 1: Dual Oscilloscope (100M)</li>
+                <li class="drawer-item" onclick="loadPage(2)">🔢 Page 2: Digital Multimeter (DMM)</li>
+                <li class="drawer-item" onclick="loadPage(3)">🔥 Page 3: Goot RX-80HRT Soldering</li>
+                <li class="drawer-item" onclick="loadPage(4)">〰️ Page 4: Signal / DDS Generator</li>
+                <li class="drawer-item" onclick="loadPage(5)">⌨️ Page 5: Macro Deck & Touchpad</li>
+                <li class="drawer-item" onclick="loadPage(6)">🌐 Page 6: Device Manager</li>
+                <li class="drawer-item" onclick="loadPage(7)">⚡ Page 7: Top 10 Tasks & Monitor (0.8s)</li>
+                <li class="drawer-item" onclick="loadPage(8)">💻 Page 8: SSH Terminal Console</li>
+            </ul>
+        </div>
+
+        <!-- Action Pop-up Modal (Triggered by 0.8s Long-Press) -->
+        <div id="action-modal">
+            <div class="modal-box">
+                <h3 style="color:#bc39fa; font-size:20px; margin-bottom:10px;">⚡ PROCESS CONTROL MODAL</h3>
+                <p id="modal-task-info" style="font-family:monospace; font-size:16px; color:#f3f4f6; margin-bottom:20px; line-height:1.6;">
+                    Target Task: <strong id="modal-pname" style="color:#eab308;">chrome.exe</strong><br>
+                    PID: <strong id="modal-pid">14280</strong> | CPU: <strong id="modal-cpu" style="color:#ef4444;">78.5%</strong> | RAM: <strong id="modal-ram" style="color:#06b6d4;">2.8 GB</strong>
+                </p>
+                <div style="display:flex; gap:12px; justify-content:center;">
+                    <button class="cyber-btn danger-btn" onclick="executeKill()" style="padding:12px 20px; font-size:14px;">🔥 KILL TASK (Force Stop)</button>
+                    <button class="cyber-btn" onclick="executeRestart()" style="padding:12px 20px; font-size:14px; background:#eab308; color:#000;">🔄 RESTART TASK</button>
+                    <button class="cyber-btn" onclick="closeModal()" style="padding:12px 16px; font-size:14px;">✕ CANCEL</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let isWindows = true;
+        let selectedTaskIndex = -1;
+        let holdTimer = null;
+
+        // 10 Tasks Dataset for Windows and Linux
+        let winTasks = [
+            { id: 14280, name: "chrome.exe", cpu: 78.5, mem: "2.8 GB" },
+            { id: 8940,  name: "Code.exe (VS Code)", cpu: 14.2, mem: "1.4 GB" },
+            { id: 4512,  name: "node.exe", cpu: 8.6, mem: "840 MB" },
+            { id: 1204,  name: "python.exe", cpu: 6.1, mem: "420 MB" },
+            { id: 980,   name: "explorer.exe", cpu: 3.2, mem: "280 MB" },
+            { id: 1640,  name: "System", cpu: 2.8, mem: "150 MB" },
+            { id: 3210,  name: "dwm.exe", cpu: 2.1, mem: "120 MB" },
+            { id: 4120,  name: "msedge.exe", cpu: 1.8, mem: "450 MB" },
+            { id: 512,   name: "svchost.exe", cpu: 1.2, mem: "95 MB" },
+            { id: 6240,  name: "Discord.exe", cpu: 0.9, mem: "310 MB" }
+        ];
+
+        let linuxTasks = [
+            { id: 3820,  name: "ollama (Llama 3.2)", cpu: 94.2, mem: "5.4 GB" },
+            { id: 1420,  name: "ffmpeg (H.265 Encode)", cpu: 68.4, mem: "1.8 GB" },
+            { id: 890,   name: "dockerd", cpu: 12.1, mem: "820 MB" },
+            { id: 2410,  name: "python3 (PyTorch)", cpu: 9.8, mem: "2.1 GB" },
+            { id: 640,   name: "mysqld", cpu: 4.5, mem: "640 MB" },
+            { id: 120,   name: "systemd-journald", cpu: 2.3, mem: "110 MB" },
+            { id: 450,   name: "nginx: worker", cpu: 1.9, mem: "85 MB" },
+            { id: 780,   name: "redis-server", cpu: 1.4, mem: "140 MB" },
+            { id: 990,   name: "sshd: root@pts/0", cpu: 0.8, mem: "45 MB" },
+            { id: 1,     name: "systemd", cpu: 0.2, mem: "35 MB" }
+        ];
+
+        const pages = [
+            {
+                title: "Page 0: Dashboard & Weather Monitor",
+                render: () => `
+                    <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 20px; height: 100%;">
+                        <div class="card" style="display:flex; flex-direction:column; justify-content:center; align-items:center;">
+                            <h2 style="font-size: 56px; color: #f3f4f6; font-family: monospace;">14:35:28</h2>
+                            <p style="color: #a78bfa; font-size: 20px; margin-top: 10px;">Thứ Bảy, 08 Tháng 8, 2026</p>
+                            <div style="margin-top: 30px; display:flex; gap: 20px;">
+                                <div style="text-align:center;"><span style="color:#06b6d4; font-size:24px; font-weight:bold;">24.2V</span><br><small style="color:#a78bfa;">Main Power</small></div>
+                                <div style="text-align:center;"><span style="color:#eab308; font-size:24px; font-weight:bold;">192.168.1.105</span><br><small style="color:#a78bfa;">Wi-Fi 6 IP</small></div>
+                                <div style="text-align:center;"><span style="color:#bc39fa; font-size:24px; font-weight:bold;">STANDBY</span><br><small style="color:#a78bfa;">Goot Tip</small></div>
+                            </div>
+                        </div>
+                        <div class="card" style="display:flex; flex-direction:column; align-items:center; justify-content:center;">
+                            <span style="font-size: 60px;">⛅</span>
+                            <h3 style="font-size: 38px; color: #eab308; margin-top: 10px;">31°C</h3>
+                            <p style="color: #a78bfa;">Hà Nội / Có mây, độ ẩm 68%</p>
+                            <div style="margin-top: 15px; padding: 6px 14px; background: rgba(6, 182, 212, 0.2); border: 1px solid #06b6d4; border-radius: 20px; color:#06b6d4; font-weight:bold;">AQI: 42 (Tốt)</div>
+                        </div>
+                    </div>`
+            },
+            {
+                title: "Page 1: Dual Oscilloscope 100 MSPS",
+                render: () => `
+                    <div style="display: flex; gap: 15px; height: 100%;">
+                        <div class="card" style="flex: 1; position: relative; background: #010103; border-color: #06b6d4;">
+                            <canvas id="scopeCanvas" width="680" height="470" style="width:100%; height:100%;"></canvas>
+                        </div>
+                        <div class="card" style="width: 260px; display:flex; flex-direction:column; gap: 10px;">
+                            <h4 style="color:#eab308;">CH1 (Vàng): 1.00V/div</h4>
+                            <small style="color:#f3f4f6;">Vpp: 3.28V | Freq: 1.00 kHz</small>
+                            <h4 style="color:#06b6d4; margin-top:5px;">CH2 (Cyan): 500mV/div</h4>
+                            <small style="color:#f3f4f6;">Vpp: 1.64V | Freq: 1.00 kHz</small>
+                            <hr style="border-color: rgba(139,92,246,0.3); margin: 5px 0;">
+                            <label style="font-size:12px; color:#a78bfa;">Timebase:</label>
+                            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:5px;">
+                                <button class="cyber-btn" style="padding:4px;">10 us</button>
+                                <button class="cyber-btn" style="padding:4px; background:#bc39fa;">1 ms</button>
+                            </div>
+                            <button class="cyber-btn" style="margin-top:auto; background:#eab308; color:#000;">⚡ AUTO SET</button>
+                        </div>
+                    </div>`
+            },
+            {
+                title: "Page 2: Digital Multimeter (DMM)",
+                render: () => `
+                    <div style="display: flex; flex-direction: column; align-items:center; justify-content:center; height:100%; gap:20px;">
+                        <div class="card" style="width: 700px; text-align: center; padding: 40px;">
+                            <div style="font-size: 96px; font-family: monospace; font-weight: bold; color: #06b6d4; text-shadow: 0 0 20px rgba(6,182,212,0.6);">23.98 <span style="font-size:40px; color:#a78bfa;">V DC</span></div>
+                            <div style="width: 100%; height: 16px; background: #1e1e2f; border-radius: 8px; margin-top: 25px; overflow: hidden; border: 1px solid #8b5cf6;">
+                                <div style="width: 48%; height: 100%; background: linear-gradient(90deg, #8b5cf6, #bc39fa);"></div>
+                            </div>
+                        </div>
+                        <div style="display: flex; gap: 15px;">
+                            <button class="cyber-btn" style="background:#bc39fa;">V DC</button>
+                            <button class="cyber-btn">V AC (RMS)</button>
+                            <button class="cyber-btn">RESISTANCE (Ω)</button>
+                            <button class="cyber-btn">BEEP CONTINUITY</button>
+                            <button class="cyber-btn">DIODE / LED</button>
+                            <button class="cyber-btn">CAPACITOR</button>
+                        </div>
+                    </div>`
+            },
+            {
+                title: "Page 3: Goot RX-80HRT Soldering Station",
+                render: () => `
+                    <div style="display: grid; grid-template-columns: 1.5fr 1fr; gap: 20px; height: 100%;">
+                        <div class="card" style="display:flex; flex-direction:column; justify-content:center; align-items:center;">
+                            <small style="color:#a78bfa; letter-spacing: 2px;">GOOT TIP TEMPERATURE</small>
+                            <div style="font-size: 110px; font-family: monospace; font-weight: bold; color: #eab308; text-shadow: 0 0 30px rgba(234,179,8,0.5);">350<span style="font-size:48px;">°C</span></div>
+                            <div style="color: #06b6d4; font-size: 22px; font-weight: bold;">Mục tiêu (Set): 350°C | Công suất: 45%</div>
+                            <div style="margin-top: 30px; display:flex; gap: 15px;">
+                                <button class="cyber-btn danger-btn" style="padding: 12px 24px; font-size:16px;">🔥 BOOST +50°C</button>
+                                <button class="cyber-btn" style="background:#16a34a; padding: 12px 24px; font-size:16px;">HEAT ON</button>
+                            </div>
+                        </div>
+                        <div class="card" style="display:flex; flex-direction:column; gap: 12px; justify-content:center;">
+                            <h4 style="color:#bc39fa;">Nhiệt độ cài đặt nhanh:</h4>
+                            <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                                <button class="cyber-btn">250°C</button>
+                                <button class="cyber-btn">300°C</button>
+                                <button class="cyber-btn" style="background:#bc39fa;">350°C</button>
+                                <button class="cyber-btn">400°C</button>
+                            </div>
+                            <div style="display:flex; gap:10px; margin-top: 10px;">
+                                <button class="cyber-btn" style="flex:1;">- 5°C</button>
+                                <button class="cyber-btn" style="flex:1;">+ 5°C</button>
+                            </div>
+                        </div>
+                    </div>`
+            },
+            {
+                title: "Page 4: Signal / DDS Waveform Generator",
+                render: () => `
+                    <div style="display: flex; flex-direction: column; align-items:center; justify-content:center; height:100%; gap:20px;">
+                        <div class="card" style="width: 700px; text-align: center; padding: 30px;">
+                            <h3 style="color:#06b6d4; font-size: 32px;">1.000.000 Hz (1.00 kHz)</h3>
+                            <p style="color:#a78bfa; margin-top: 10px;">Biên độ Vpp: 3.30V | Duty Cycle: 50.0%</p>
+                        </div>
+                        <div style="display: flex; gap: 15px;">
+                            <button class="cyber-btn" style="background:#bc39fa;">〰️ SINE WAVE</button>
+                            <button class="cyber-btn">⬛ SQUARE / PWM</button>
+                            <button class="cyber-btn">▲ TRIANGLE</button>
+                            <button class="cyber-btn">📐 SAWTOOTH</button>
+                        </div>
+                    </div>`
+            },
+            {
+                title: "Page 5: Macro Deck & Multi-touch Touchpad",
+                render: () => `
+                    <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 20px; height: 100%;">
+                        <div class="card" style="display:flex; justify-content:center; align-items:center; border: 2px dashed #bc39fa;">
+                            <div style="text-align:center; color:#a78bfa;">
+                                <span style="font-size:48px;">🖐️</span>
+                                <h3 style="color:#f3f4f6; margin-top:10px;">Precision Touchpad Area</h3>
+                                <p>Hỗ trợ cảm ứng 4 ngón, rê chuột & cuộn trang PC</p>
+                            </div>
+                        </div>
+                        <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+                            <h4 style="color:#bc39fa;">Macro Keys:</h4>
+                            <button class="cyber-btn">🔇 MUTE AUDIO</button>
+                            <button class="cyber-btn">🔊 VOL +</button>
+                            <button class="cyber-btn">🔉 VOL -</button>
+                            <button class="cyber-btn">📸 SCREENSHOT</button>
+                            <button class="cyber-btn">🔴 OBS RECORD</button>
+                        </div>
+                    </div>`
+            },
+            {
+                title: "Page 6: Device Manager & Device Selector",
+                render: () => `
+                    <div class="card" style="height:100%; display:flex; flex-direction:column;">
+                        <h3 style="color:#bc39fa; margin-bottom:15px;">🌐 Network Devices & SSH Targets Discovery</h3>
+                        <div style="background:#010103; padding:15px; border-radius:6px; font-family:monospace; font-size:14px; flex:1; overflow-y:auto; line-height:1.8;">
+                            <div style="padding:8px; border-bottom:1px solid rgba(139,92,246,0.2); display:flex; justify-content:space-between; align-items:center;">
+                                <span><strong style="color:#16a34a;">[ONLINE]</strong> 192.168.1.150 - Main Workstation PC (Windows 11)</span>
+                                <button class="cyber-btn" onclick="selectServer(true)" style="background:#bc39fa; padding:4px 12px; font-size:12px;">SELECT TARGET ➔</button>
+                            </div>
+                            <div style="padding:8px; border-bottom:1px solid rgba(139,92,246,0.2); display:flex; justify-content:space-between; align-items:center;">
+                                <span><strong style="color:#16a34a;">[ONLINE]</strong> 192.168.1.200 - HomeLab Server (Ubuntu 24.04)</span>
+                                <button class="cyber-btn" onclick="selectServer(false)" style="background:#06b6d4; padding:4px 12px; font-size:12px;">SELECT TARGET ➔</button>
+                            </div>
+                            <div style="padding:8px; display:flex; justify-content:space-between; align-items:center;">
+                                <span><strong style="color:#eab308;">[SSH OPEN]</strong> 192.168.1.1 - Edge Router AX3000 (OpenWrt)</span>
+                                <button class="cyber-btn" onclick="selectServer(false)" style="background:#1e1e2f; padding:4px 12px; font-size:12px;">SELECT TARGET ➔</button>
+                            </div>
+                        </div>
+                        <div style="display:flex; gap:10px; margin-top:15px;">
+                            <button class="cyber-btn" style="background:#bc39fa;">🔍 RESCAN NETWORK</button>
+                        </div>
+                    </div>`
+            },
+            {
+                title: "Page 7: Task Manager & Top 10 Tasks (Hold 0.8s to Control)",
+                render: () => {
+                    const tasks = isWindows ? winTasks : linuxTasks;
+                    let totalCpu = tasks.reduce((sum, t) => sum + t.cpu, 0).toFixed(1);
+                    if (totalCpu > 100) totalCpu = 88.4;
+
+                    return `
+                    <div style="display: grid; grid-template-columns: 320px 1fr; gap: 15px; height: 100%;">
+                        <!-- Left Panel: Summary Metrics -->
+                        <div class="card" style="display:flex; flex-direction:column; gap:12px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center;">
+                                <h4 style="color:#bc39fa;">OS: <span style="color:#f3f4f6;">${isWindows ? 'Windows 11' : 'Ubuntu Server'}</span></h4>
+                                <span style="font-size:11px; color:#16a34a; font-family:monospace;">● SSH 1s</span>
+                            </div>
+                            <div>
+                                <div style="display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px;">
+                                    <span>Total CPU:</span>
+                                    <strong style="color:${totalCpu > 70 ? '#ef4444' : '#16a34a'};">${totalCpu}%</strong>
+                                </div>
+                                <div style="width:100%; height:12px; background:#1e1e2f; border-radius:4px; overflow:hidden;">
+                                    <div style="width:${Math.min(totalCpu, 100)}%; height:100%; background:${totalCpu > 70 ? '#ef4444' : '#16a34a'}; transition:width 0.4s;"></div>
+                                </div>
+                            </div>
+                            <div>
+                                <div style="display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px;">
+                                    <span>RAM Memory:</span>
+                                    <strong style="color:#06b6d4;">${isWindows ? '12.4 / 32.0 GB' : '8.2 / 32.0 GB'}</strong>
+                                </div>
+                                <div style="width:100%; height:12px; background:#1e1e2f; border-radius:4px; overflow:hidden;">
+                                    <div style="width:${isWindows ? '38%' : '25%'}; height:100%; background:#06b6d4;"></div>
+                                </div>
+                            </div>
+                            
+                            <div style="padding:10px; background:rgba(188,57,250,0.1); border:1px dashed #bc39fa; border-radius:6px; font-size:12px; color:#a78bfa; margin-top:auto;">
+                                💡 <strong>Mẹo thao tác:</strong> Nhấn giữ chuột/tay vào 1 dòng task trong <strong>0.8 giây</strong> để mở bảng Kill/Restart!
+                            </div>
+
+                            <div style="display:flex; gap:8px;">
+                                <button class="cyber-btn" onclick="toggleOS()" style="font-size:11px; flex:1;">🔄 Đổi OS (${isWindows ? 'Windows' : 'Linux'})</button>
+                                <button class="cyber-btn" onclick="loadPage(8)" style="background:#06b6d4; font-size:11px; flex:1;">💻 TERMINAL ➔</button>
+                            </div>
+                        </div>
+
+                        <!-- Right Panel: Top 10 Tasks Table -->
+                        <div class="card" style="display:flex; flex-direction:column; padding:10px; overflow:hidden;">
+                            <div style="display:flex; justify-content:space-between; font-weight:bold; font-size:12px; color:#a78bfa; padding:4px 12px; border-bottom:1px solid #8b5cf6;">
+                                <span style="width:40px;">PID</span>
+                                <span style="flex:1;">TÊN TIẾN TRÌNH (PROCESS NAME)</span>
+                                <span style="width:70px; text-align:right;">% CPU</span>
+                                <span style="width:80px; text-align:right;">RAM</span>
+                            </div>
+                            <div style="flex:1; overflow-y:auto;">
+                                ${tasks.map((t, idx) => `
+                                    <div class="task-row" id="task-row-${idx}"
+                                         onmousedown="startHold(${idx}, this)"
+                                         onmouseup="cancelHold(this)"
+                                         onmouseleave="cancelHold(this)"
+                                         ontouchstart="startHold(${idx}, this)"
+                                         ontouchend="cancelHold(this)">
+                                        <span style="width:40px; color:#a78bfa;">${t.id}</span>
+                                        <span style="flex:1; font-weight:bold; color:${idx === 0 ? '#eab308' : '#f3f4f6'};">${t.name}</span>
+                                        <span style="width:70px; text-align:right; color:${t.cpu > 50 ? '#ef4444' : '#16a34a'}; font-weight:bold;">${t.cpu}%</span>
+                                        <span style="width:80px; text-align:right; color:#06b6d4;">${t.mem}</span>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                    </div>`;
+                }
+            },
+            {
+                title: "Page 8: SSH Terminal Console (Interactive PTY)",
+                render: () => `
+                    <div class="card" style="height:100%; background:#010103; font-family:monospace; font-size:14px; color:#22c55e; display:flex; flex-direction:column; padding:15px;">
+                        <div style="flex:1; overflow-y:auto; line-height:1.5;">
+                            ${isWindows ? `
+                                Microsoft Windows [Version 10.0.26100.1150]<br>
+                                (c) Microsoft Corporation. All rights reserved.<br><br>
+                                C:\\Users\\Administrator&gt; Get-Process | Sort-Object CPU -Descending | Select-Object -First 5<br>
+                                NPM(K)    PM(M)      WS(M)     CPU(s)      Id  SI ProcessName<br>
+                                ------    -----      -----     ------      --  -- -----------<br>
+                                   145   840.25    2840.10     785.20   14280   1 chrome<br>
+                                    80   210.10     450.00     120.40    8940   1 Code<br>
+                                    65    85.20     840.00      45.10    4512   1 node<br><br>
+                                C:\\Users\\Administrator&gt; _
+                            ` : `
+                                Linux lab-server 6.8.0-40-generic #40-Ubuntu SMP PREEMPT Sat Aug 8 02:00:00 2026 x86_64<br>
+                                Last login: Sat Aug 8 02:08:12 2026 from 192.168.1.105<br><br>
+                                root@lab-server:~# ps -eo pid,comm,%cpu,%mem --sort=-%cpu | head -n 5<br>
+                                  PID COMMAND         %CPU %MEM<br>
+                                 3820 ollama          94.2 17.2<br>
+                                 1420 ffmpeg          68.4  5.8<br>
+                                  890 dockerd         12.1  2.6<br><br>
+                                root@lab-server:~# _
+                            `}
+                        </div>
+                    </div>`
+            }
+        ];
+
+        let currentPage = 0;
+        let history = [0];
+
+        const titleEl = document.getElementById('header-title');
+        const contentEl = document.getElementById('content-area');
+        const drawerEl = document.getElementById('drawer');
+        const modalEl = document.getElementById('action-modal');
+
+        function toggleDrawer() {
+            drawerEl.classList.toggle('open');
+        }
+
+        function loadPage(idx) {
+            currentPage = idx;
+            history.push(idx);
+            titleEl.innerText = pages[idx].title;
+            contentEl.innerHTML = pages[idx].render();
+            drawerEl.classList.remove('open');
+
+            if (idx === 1) setTimeout(drawScopeDemo, 50);
+        }
+
+        function goBack() {
+            if (history.length > 1) {
+                history.pop();
+                const prev = history.pop();
+                loadPage(prev);
+            } else {
+                loadPage(0);
+            }
+        }
+
+        function selectServer(win) {
+            isWindows = win;
+            loadPage(7);
+        }
+
+        function toggleOS() {
+            isWindows = !isWindows;
+            loadPage(7);
+        }
+
+        // Long-Press 0.8s Logic
+        function startHold(taskIdx, elem) {
+            elem.classList.add('pressing');
+            holdTimer = setTimeout(() => {
+                elem.classList.remove('pressing');
+                openModal(taskIdx);
+            }, 800); // 0.8s Hold Duration
+        }
+
+        function cancelHold(elem) {
+            if (holdTimer) {
+                clearTimeout(holdTimer);
+                holdTimer = null;
+            }
+            if (elem) elem.classList.remove('pressing');
+        }
+
+        function openModal(taskIdx) {
+            selectedTaskIndex = taskIdx;
+            const tasks = isWindows ? winTasks : linuxTasks;
+            const t = tasks[taskIdx];
+            if (!t) return;
+
+            document.getElementById('modal-pname').innerText = t.name;
+            document.getElementById('modal-pid').innerText = t.id;
+            document.getElementById('modal-cpu').innerText = t.cpu + '%';
+            document.getElementById('modal-ram').innerText = t.mem;
+
+            modalEl.classList.add('show');
+        }
+
+        function closeModal() {
+            modalEl.classList.remove('show');
+            selectedTaskIndex = -1;
+        }
+
+        function executeKill() {
+            if (selectedTaskIndex === -1) return;
+            let tasks = isWindows ? winTasks : linuxTasks;
+            
+            // Remove killed task from array
+            tasks.splice(selectedTaskIndex, 1);
+            
+            closeModal();
+            loadPage(7); // Re-render page 7
+        }
+
+        function executeRestart() {
+            if (selectedTaskIndex === -1) return;
+            let tasks = isWindows ? winTasks : linuxTasks;
+            
+            // Lower CPU of restarted task
+            if (tasks[selectedTaskIndex]) {
+                tasks[selectedTaskIndex].cpu = 1.5;
+            }
+            
+            closeModal();
+            loadPage(7);
+        }
+
+        function drawScopeDemo() {
+            const canvas = document.getElementById('scopeCanvas');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Grid
+            ctx.strokeStyle = '#1e1e2f';
+            ctx.lineWidth = 1;
+            for(let x=0; x<canvas.width; x+=50) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+            }
+            for(let y=0; y<canvas.height; y+=50) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+            }
+
+            // Draw Sine wave (CH1 - Yellow)
+            ctx.strokeStyle = '#eab308';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            for(let x=0; x<canvas.width; x++) {
+                let y = 235 + Math.sin(x * 0.05) * 100;
+                if(x===0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+
+            // Draw Square wave (CH2 - Cyan)
+            ctx.strokeStyle = '#06b6d4';
+            ctx.beginPath();
+            for(let x=0; x<canvas.width; x++) {
+                let y = 235 + (Math.sin(x * 0.05) > 0 ? 60 : -60);
+                if(x===0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+        }
+
+        // Init page 0
+        loadPage(0);
+    </script>
+</body>
+</html>

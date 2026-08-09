@@ -1,0 +1,22 @@
+# Build and temporary files
+.pio/
+build/
+bin/
+*.bin
+*.elf
+*.uf2
+*.hex
+*.o
+*.obj
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Temporary media & cache
+.tempmediaStorage/
+*.log
