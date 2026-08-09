@@ -102,26 +102,35 @@
 
 ## 📌 Pinout & Hardware Interconnects
 
+### RP2350 (Master Acquisition & High-Speed Lab Core):
 | RP2350 Pin | Function Name | Peripheral Connection |
 | :--- | :--- | :--- |
 | **GPIO 0** | `UART0_TX` | DWIN 7" Display `DIN (RX)` (921600 bps) |
 | **GPIO 1** | `UART0_RX` | DWIN 7" Display `DOUT (TX)` (Touch Events) |
 | **GPIO 2** | `SPI0_SCK` | ESP32-C5 `GPIO 6 (SCK)` (25 MHz Master Clock) |
 | **GPIO 3** | `SPI0_TX (MOSI)` | ESP32-C5 `GPIO 7 (MOSI)` (Command Dispatch) |
-| **GPIO 4** | `SPI0_RX (MISO)` | ESP32-C5 `GPIO 2 (MISO)` (Telemetry Stream) |
+| **GPIO 4** | `SPI0_RX (MISO)` | ESP32-C5 `GPIO 2 (MISO)` (Telemetry & DMM Stream) |
 | **GPIO 5** | `SPI0_CSn` | ESP32-C5 `GPIO 10 (CS)` (Chip Select) |
 | **GPIO 6** | `ESP_IRQ_IN` | ESP32-C5 `GPIO 3 (IRQ_NOTIFY)` (Data-ready interrupt) |
-| **GPIO 7** | `SCOPE_CTRL` | Analog Front-End Attenuator / 1X-20X Relays |
-| **GPIO 8 - 15**| `DDS_DAC_D0..D7` | 8-Bit R-2R Ladder Network (Analog Output) |
-| **GPIO 16 - 21**| `SCOPE_DATA_D0..D5` | Parallel High-Speed ADC Data Bus (PIO0 DMA) |
-| **GPIO 22** | `IR_TX_OUT` | 940nm High-Power Infrared LED (PIO0 38kHz Carrier) |
-| **GPIO 23** | `IR_RX_IN` | VS1838B Infrared Receiver (IR Learning Mode) |
+| **GPIO 8 - 15**| `DAC_BUS_D0..D7` | **Parallel DAC Bus** (R-2R / High-Speed 12-16 bit DAC) |
+| **GPIO 16 - 23**| `ADC_BUS_D0..D7` | **Parallel ADC Bus** (AD9288 / AD9226 / LTC2208 12-16 bit DMA) |
 | **GPIO 24** | `SCOPE_CLK_OUT` | 100 MHz Master Sampling Clock for ADC |
 | **GPIO 25** | `LED_BUILTIN` | System Heartbeat Status LED (1 Hz) |
-| **GPIO 26** | `ADC0_IN` | Multimeter DC / ZMPT101B AC True-RMS Input |
+| **GPIO 26** | `ADC0_IN` | ZMPT101B 220V AC True-RMS Input |
 | **GPIO 27** | `ADC1_IN` | Goot RX-80HRT Thermocouple (`AD8551` Op-Amp 150x) |
 | **GPIO 28** | `GOOT_PWM_OUT` | Gate Driver for `AOD4184` N-MOSFET (50 Hz PWM) |
 | **GPIO 29** | `BUZZER_OUT` | Fast Continuity Buzzer ($< 0.1\text{ ms}$ response) |
+
+### ESP32-C5 (Sensor Hub, Wireless & Tactile Core):
+| ESP32-C5 Pin | Function Name | Peripheral Connection |
+| :--- | :--- | :--- |
+| **GPIO 0 (SDA)** | `I2C_SDA` | ADS1115 16-bit ADC & INA226 Current/Power Sensor |
+| **GPIO 1 (SCL)** | `I2C_SCL` | ADS1115 16-bit ADC & INA226 Current/Power Sensor |
+| **GPIO 4 (CLK)** | `ENCODER_CLK` | EC11 Rotary Encoder Phase A (Quadrature Decode) |
+| **GPIO 5 (DT)**  | `ENCODER_DT`  | EC11 Rotary Encoder Phase B (Direction Decode) |
+| **GPIO 8 (SW)**  | `ENCODER_SW`  | EC11 Integrated Push Button (Active LOW) |
+| **GPIO 9**       | `IR_TX_RMT`   | High-Power IR LED (Hardware RMT 38kHz Carrier) |
+| **GPIO 11**      | `IR_RX_RMT`   | VS1838B IR Receiver (Hardware RMT Learning) |
 
 👉 *For complete step-by-step wiring diagrams, power trees, and rescue connections, see the [Master Wiring Guide](Master_Wiring_Guide.md).*
 

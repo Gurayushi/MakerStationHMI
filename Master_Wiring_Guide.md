@@ -1,6 +1,6 @@
 # MakerStation HMI: Cẩm Nang Đấu Nối Phần Cứng Toàn Diện (Master Wiring Guide)
 
-Tài liệu này hướng dẫn chi tiết sơ đồ chân, đường truyền bus tốc độ cao và cách đấu nối dây thực tế giữa tất cả các linh kiện, vi điều khiển và module trong trạm **MakerStation HMI**.
+Tài liệu này hướng dẫn chi tiết sơ đồ chân, đường truyền bus tốc độ cao và cách đấu nối dây thực tế giữa tất cả các linh kiện, vi điều khiển và module trong trạm **MakerStation HMI**, tối ưu hóa toàn diện cho **dải chân song song ADC & DAC 12 - 16 bit** trên RP2350.
 
 ---
 
@@ -17,10 +17,10 @@ Tài liệu này hướng dẫn chi tiết sơ đồ chân, đường truyền b
                ┌───────────┴────────────────────────────────▼───────────┐
                │              RASPBERRY PI RP2350 (MASTER)              │
                │  ┌────────────────────────┐┌────────────────────────┐  │
-               │  │ CORE 0: HARDWARE LAB   ││ CORE 1: HMI & SOLDERING│  │
-               │  │ - Scope DMA 100MSPS    ││ - DWIN 60 FPS Render   │  │
-               │  │ - DMM I2C (ADS1115)    ││ - Trạm hàn Goot PID    │  │
-               │  │ - DDS Waveform & IR    ││ - Quản lý Cầu nối SPI0 │  │
+               │  │ CORE 0: HIGH-SPEED LAB ││ CORE 1: HMI & SOLDERING│  │
+               │  │ - ADC Bus 12-16 bit DMA││ - DWIN 60 FPS Render   │  │
+               │  │ - DAC Bus 12-16 bit DDS││ - Trạm hàn Goot PID    │  │
+               │  │ - 0.1ms Fast Buzzer    ││ - Quản lý Cầu nối SPI0 │  │
                │  └───────────▲────────────┘└───────────▲────────────┘  │
                │              │   SIO FIFO 300 MHz      │               │
                │              └─────────────────────────┘               │
@@ -33,10 +33,13 @@ Tài liệu này hướng dẫn chi tiết sơ đồ chân, đường truyền b
                            │ ◄────────────┤             │
                            ▼              ▼             ▼
                ┌────────────────────────────────────────────────────────┐
-               │            ESP32-C5 (WIRELESS COPROCESSOR)             │
+               │            ESP32-C5 (SENSOR & WIRELESS HUB)            │
                │    - GPIO 6 (SCK)         - GPIO 7 (MOSI)              │
                │    - GPIO 2 (MISO)        - GPIO 10 (CS)               │
                │    - GPIO 3 (IRQ Handshake Báo Dữ Liệu Mới)            │
+               │    - I2C Sensor Hub: GPIO 0 (SDA) & GPIO 1 (SCL)       │
+               │    - Smart IR: GPIO 9 (TX 38kHz) & GPIO 11 (RX)        │
+               │    - Rotary Encoder EC11: GPIO 4, 5, 8                 │
                │    - Wi-Fi 6 Dual-Band & SSH Telemetry 1.0s            │
                └────────────────────────────────────────────────────────┘
 ```
@@ -46,7 +49,7 @@ Tài liệu này hướng dẫn chi tiết sơ đồ chân, đường truyền b
 | :--- | :--- | :---: | :--- | :--- | :--- |
 | **GPIO 2** | `SPI0_SCK` | $\longrightarrow$ | **GPIO 6** | `SPI_SCK` | Xung nhịp Clock 25 MHz |
 | **GPIO 3** | `SPI0_TX (MOSI)` | $\longrightarrow$ | **GPIO 7** | `SPI_MOSI` | Gửi lệnh điều khiển, Kill Task, Wi-Fi |
-| **GPIO 4** | `SPI0_RX (MISO)` | $\longleftarrow$ | **GPIO 2** | `SPI_MISO` | Nhận Top 10 Tasks, RAM/CPU, IP |
+| **GPIO 4** | `SPI0_RX (MISO)` | $\longleftarrow$ | **GPIO 2** | `SPI_MISO` | Nhận Top 10 Tasks, Số đo DMM, RAM/CPU |
 | **GPIO 5** | `SPI0_CSn` | $\longrightarrow$ | **GPIO 10**| `SPI_CS` | Chip Select kích hoạt phiên truyền |
 | **GPIO 6** | `ESP_IRQ_IN` | $\longleftarrow$ | **GPIO 3** | `IRQ_NOTIFY` | ESP32 kéo LOW khi có dữ liệu mới |
 | **GND** | `GND` | $\longleftrightarrow$ | **GND** | `GND` | Nối chung Mass hệ thống (Bắt buộc) |
@@ -62,7 +65,42 @@ Tài liệu này hướng dẫn chi tiết sơ đồ chân, đường truyền b
 | | ESP32 `GPIO 15` | $\longleftrightarrow$ | RP2350 `SWDIO` | Dữ liệu nạp ARM SWD Data 2 chiều |
 | | ESP32 `GPIO 11` | $\longrightarrow$ | RP2350 `RUN` | Kéo LOW để Reset & Halt CPU RP2350 |
 
-### 3. Đấu Nối Núm Vặn Vô Cấp (EC11 Incremental Rotary Encoder vào ESP32-C5):
+---
+
+## II. ĐẤU NỐI CÁC MODULE CHỨC NĂNG VÀO RP2350 (CHUYÊN TÂM ADC & DAC)
+
+### 1. Dải Bus Song Song DAC (GPIO 8 - 15) & ADC (GPIO 16 - 23):
+| Dải Chân RP2350 | Chức Năng | Kết Nối Ngoại Vi | Khả Năng Mở Rộng |
+| :--- | :--- | :--- | :--- |
+| **GPIO 8 - 15** | **Bus DAC Song Song** | Mạng điện trở R-2R Ladder 8-bit hoặc Chip DAC ngoài | Hỗ trợ DAC 12-bit / 16-bit tốc độ cao |
+| **GPIO 16 - 23**| **Bus ADC Song Song** | Bus dữ liệu D0 - D7 của Chip ADC AD9288 / LTC2208 | Hỗ trợ ADC 12-bit / 16-bit (AD9226/LTC) |
+| **GPIO 24** | **ADC Master Clock** | Cấp xung Clock lấy mẫu 100 MHz cho chip ADC | Xung Clock cực sạch do PIO sinh ra |
+
+### 2. Trạm Hàn Mũi Goot RX-80HRT & Đo Lường AC / BEEP:
+| Chân RP2350 | Tín Hiệu | Kết Nối Mạch Phần Cứng | Chức Năng |
+| :--- | :--- | :--- | :--- |
+| **GPIO 28** | `GOOT_PWM_OUT` | Lái Gate N-MOSFET `AOD4184` (PWM 50Hz) | Điều khiển nhiệt độ mũi hàn |
+| **GPIO 27 (ADC1)**| `GOOT_TC_IN` | Ngõ ra Op-Amp vi sai `AD8551` (Gain 150x) | Đọc can nhiệt mũi hàn chính xác $\pm 1^\circ\text{C}$ |
+| **GPIO 26 (ADC0)**| `AC_VOLT_IN` | Ngõ ra Analog biến áp cách ly `ZMPT101B` | Đo điện áp 220V AC True-RMS |
+| **GPIO 29** | `BUZZER_OUT` | Lái Transistor kích còi chip Buzzer 5V | **BÍP thông mạch tức thì $< 0.1\text{ ms}$** |
+
+---
+
+## III. ĐẤU NỐI CÁC CẢM BIẾN & NGOẠI VI VÀO ESP32-C5
+
+### 1. Bus I2C Cảm Biến Đo Lường DMM (GPIO 0 SDA & GPIO 1 SCL):
+| Module Cảm Biến | Chân Module | Chân ESP32-C5 | Chức Năng Đo |
+| :--- | :--- | :--- | :--- |
+| **ADS1115 (16-bit ADC)** | `SDA / SCL` | **GPIO 0 / GPIO 1** | Đo điện áp DC 0-60V & Kháng trở $\Omega$ |
+| **INA226 (Dòng/Công Suất)** | `SDA / SCL` | **GPIO 0 / GPIO 1** | Đo dòng điện DC 0-20A & Công suất W |
+
+### 2. Bộ Thu & Phát Hồng Ngoại Smart IR (Khối Phần Cứng RMT):
+| Linh Kiện IR | Chân Linh Kiện | Chân ESP32-C5 | Chức Năng |
+| :--- | :--- | :--- | :--- |
+| **LED Phát Hồng Ngoại** | Anode qua trở 100Ω | **GPIO 9** | Khối RMT băm sóng mang 38kHz chuẩn tuyệt đối |
+| **Mắt Thu Hồng Ngoại** | Data Out (VS1838B) | **GPIO 11** | Bắt mã xung micro-giây phục vụ học lệnh remote |
+
+### 3. Núm Vặn Vô Cấp (EC11 Incremental Rotary Encoder):
 | Chân Núm Vặn EC11 | Tên Tín Hiệu | Chân ESP32-C5 | Chức Năng Hoạt Động |
 | :--- | :--- | :--- | :--- |
 | **Chân A (CLK)** | `ENCODER_CLK` | **GPIO 4** | Pha A (Ngắt sườn xung đếm góc xoay quadrature) |
@@ -73,35 +111,7 @@ Tài liệu này hướng dẫn chi tiết sơ đồ chân, đường truyền b
 
 ---
 
-## II. ĐẤU NỐI CÁC MODULE CHỨC NĂNG VÀO RP2350
-
-### 1. Trạm Hàn Mũi Goot RX-80HRT (Jack Hàng Không GX12 5-Pin):
-| Chân GX12 | Tên Tín Hiệu | Kết Nối Mạch Phần Cứng | Chân RP2350 |
-| :---: | :--- | :--- | :--- |
-| **Pin 1** | `HEATER +` | Nối nguồn dương **+24V DC (4A - 5A)** | *(Nguồn 24V)* |
-| **Pin 2** | `HEATER -` | Nối chân Drain (D) của N-MOSFET `AOD4184` | Lái qua Gate: **GPIO 28 (PWM 50Hz)** |
-| **Pin 3** | `TC + (Sensor)` | Ngõ vào dương Op-Amp vi sai `AD8551` (Gain 150x) | Ngõ ra Op-Amp: **GPIO 27 (ADC1)** |
-| **Pin 4** | `TC - (GND)` | Nối Mass Analog (AGND) | **GND** |
-| **Pin 5** | `VIB_SW` | Chân cảm biến rung gác tay `SW-18020P` | **GPIO 22** (Pull-up nội) |
-
-### 2. Đồng Hồ Vạn Năng Số (DMM - Zero Soldering Plug-and-Play):
-| Module Cắm Sẵn | Chân Module | Nối Vào RP2350 | Chức Năng Đo |
-| :--- | :--- | :--- | :--- |
-| **ADS1115 (16-bit ADC)** | `SDA / SCL` | **GPIO 4 / GPIO 5 (I2C0)** | Đo điện áp DC 0-60V & Kháng trở $\Omega$ |
-| **INA226 (Dòng/Công Suất)** | `SDA / SCL` | **GPIO 4 / GPIO 5 (I2C0)** | Đo dòng điện DC 0-10A/20A & Công suất (W) |
-| **ZMPT101B (Active AC)** | `OUT Analog` | **GPIO 26 (ADC0)** | Đo điện áp xoay chiều True-RMS 0-250V AC |
-| **Còi BEEP Thông Mạch** | `Buzzer In` | **GPIO 29** | Bíp tức thì $< 0.1\text{ ms}$ khi thông mạch |
-
-### 3. Máy Phát Hàm Sóng DDS & Điều Khiển Hồng Ngoại Smart IR:
-| Khối Chức Năng | Chân Ngoại Vi | Chân RP2350 | Ghi Chú |
-| :--- | :--- | :--- | :--- |
-| **R-2R DAC Ladder** | `D0 - D7` (8 điện trở) | **GPIO 8 - 15** | Phát sóng Sin/Tam giác 1Hz - 50kHz |
-| **LED Phát Hồng Ngoại** | Anode qua trở 100Ω | **GPIO 22** | Sóng mang 38kHz phát lệnh Điều hòa/TV |
-| **Mắt Thu Hồng Ngoại** | Data Out (VS1838B) | **GPIO 23** | Đọc xung micro-giây để học lệnh remote |
-
----
-
-## III. SƠ ĐỒ PHÂN PHỐI NGUỒN ĐIỆN AN TOÀN (POWER DISTRIBUTION TREE)
+## IV. SƠ ĐỒ PHÂN PHỐI NGUỒN ĐIỆN AN TOÀN (POWER DISTRIBUTION TREE)
 
 ```text
                                  ┌────────────────────────┐

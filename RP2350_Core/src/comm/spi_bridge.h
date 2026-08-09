@@ -46,6 +46,12 @@ struct SystemTelemetryPacket {
     int8_t      encoder_delta;        // +/- 1 nấc xoay
     uint8_t     encoder_button_event; // 0=None, 1=Click, 2=Double, 3=Hold
 
+    // Bổ sung số đo DMM từ ADS1115 (16-bit) & INA226
+    uint16_t    dmm_voltage_x100;     // Điện áp DC x100 (Ví dụ 1205 = 12.05V)
+    uint16_t    dmm_current_x100;     // Dòng điện DC x100 (Ví dụ 185 = 1.85A)
+    uint16_t    dmm_power_x10;        // Công suất W x10 (Ví dụ 223 = 22.3W)
+    uint32_t    dmm_resistance_x10;   // Điện trở Ohm x10
+
     uint8_t     task_count;     // Số lượng task (Tối đa 10)
     ProcessItem tasks[10];
 };

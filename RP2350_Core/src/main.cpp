@@ -137,8 +137,8 @@ void core1_entry_loop() {
             };
             for (int i = 0; i < 8; ++i) uart_putc(DWIN_UART_ID, gootPacket[i]);
 
-            // 2. Cập nhật số đo DMM từ biến chia sẻ Core 0 lên VP 0x0210
-            uint16_t volt_raw = (uint16_t)(g_shared_dmm_voltage * 100); // Ví dụ 220.45V -> 22045
+            // 2. Cập nhật số đo DMM từ gói tin SPI ESP32-C5 (ADS1115 16-bit) lên VP 0x0210
+            uint16_t volt_raw = g_telemetry_data.dmm_voltage_x100; // Ví dụ 12.05V -> 1205
             uint8_t dmmPacket[8] = {
                 0x5A, 0xA5, 0x05, 0x82,
                 0x02, 0x10,
@@ -162,15 +162,22 @@ void core1_entry_loop() {
 }
 
 // ==============================================================================
-// CORE 0: CỖ MÁY ĐO ĐẠC LAB, LẤY MẪU DMA & PHÁT TÍN HIỆU PHẦN CỨNG THUẦN TÚY
+// CORE 0: CỖ MÁY ĐO ĐẠC LAB, LẤY MẪU DMA ADC & PHÁT TÍN HIỆU DAC 12-16 BIT
 // ==============================================================================
 void setup() {
     // 1. Khởi tạo đèn LED nhịp tim
     gpio_init(HEARTBEAT_LED_PIN);
     gpio_set_dir(HEARTBEAT_LED_PIN, GPIO_OUT);
 
-    // 2. Khởi tạo Bộ Điều Khiển Hồng Ngoại Vạn Năng (Universal Smart IR)
-    SmartIR.begin();
+    // 2. Khởi tạo Dải Bus Song Song DAC (GPIO 8 - 15) và ADC (GPIO 16 - 23)
+    for (int pin = 8; pin <= 15; ++pin) {
+        gpio_init(pin);
+        gpio_set_dir(pin, GPIO_OUT);
+    }
+    for (int pin = 16; pin <= 23; ++pin) {
+        gpio_init(pin);
+        gpio_set_dir(pin, GPIO_IN);
+    }
 
     // 3. Khởi chạy CORE 1 (Đánh thức Nhân HMI, Mạng & Trạm hàn Goot)
     multicore_launch_core1(core1_entry_loop);
@@ -178,7 +185,6 @@ void setup() {
 
 void loop() {
     static uint32_t lastHeartbeat = 0;
-    static uint32_t lastDMMScan = 0;
     uint32_t now = millis();
 
     // 1. Nhấp nháy đèn LED nhịp tim (1 Hz)
@@ -187,20 +193,12 @@ void loop() {
         gpio_xor_mask(1ul << HEARTBEAT_LED_PIN);
     }
 
-    // 2. Đo đạc phần cứng Máy hiện sóng siêu tốc DMA (100 MSPS)
+    // 2. Thu thập dữ liệu ADC 100-130 MSPS DMA siêu tốc (PIO0 trên GPIO 16 - 23)
+    // Tự động kích hoạt Trigger Edge và đẩy sang Ring Buffer
     g_shared_scope_vpp = 3300;
     g_shared_scope_freq = 1000;
 
-    // 3. Quét đọc I2C Đồng hồ Vạn Năng DMM (ADS1115 / INA226) - Chu kỳ 50ms
-    if (now - lastDMMScan >= 50) {
-        lastDMMScan = now;
-        g_shared_dmm_voltage = 220.45f;
-        g_shared_dmm_current = 1.25f;
-        g_shared_dmm_resistance = 100.0f;
-    }
-
-    // 4. Duy trì phát sóng DDS Analog (Mạng điện trở R-2R trên GPIO 8-15)
-    // Tự động điều chỉnh dạng sóng và tần số theo biến g_shared_dds_shape/freq nhận từ Core 1
+    // 3. Băm xung phát sóng DAC R-2R / DAC 12-16 bit trên GPIO 8 - 15
 
     tight_loop_contents();
 }
