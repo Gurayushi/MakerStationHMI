@@ -20,3 +20,6 @@ Thumbs.db
 # Temporary media & cache
 .tempmediaStorage/
 *.log
+
+# Python cache
+__pycache__/

@@ -2,140 +2,97 @@
 
 MakerWiFiManager WiFiMgr;
 
-MakerWiFiManager::MakerWiFiManager()
-    : m_state(WiFiState::DISCONNECTED)
-    , m_currentSSID("")
-    , m_currentIP("0.0.0.0")
-    , m_currentRSSI(0)
-    , m_lastScanTime(0)
-    , m_lastStatusBroadcastTime(0) {
-}
-
 void MakerWiFiManager::begin() {
-    WiFi.mode(WIFI_STA); // Chỉ chạy chế độ Client (STA), tuyệt đối không tự phát SoftAP gây rối
+    WiFi.mode(WIFI_STA);
     WiFi.disconnect();
-
     loadCredentialsFromNVS();
-
-    // Thử kết nối ngay nếu có mạng lưu sẵn
-    if (!m_savedNetworks.empty()) {
-        attemptAutoReconnect();
-    } else {
-        m_state = WiFiState::DISCONNECTED;
-        notifyRP2350StatusChange();
-    }
+    m_lastScanTime = millis() - BACKGROUND_SCAN_MS;  // Quét ngay ở vòng loop đầu tiên
 }
 
 void MakerWiFiManager::loop() {
     uint32_t now = millis();
 
-    // 1. Nếu đang kết nối Wi-Fi
+    if (m_scanRunning) {
+        int n = WiFi.scanComplete();
+        if (n != WIFI_SCAN_RUNNING) {
+            m_scanRunning = false;
+            handleScanResult(n);
+        }
+    }
+
     if (WiFi.status() == WL_CONNECTED) {
-        if (m_state != WiFiState::CONNECTED) {
-            m_state = WiFiState::CONNECTED;
+        if (m_state != MS_WIFI_CONNECTED) {
+            m_state = MS_WIFI_CONNECTED;
             m_currentSSID = WiFi.SSID();
             m_currentIP = WiFi.localIP().toString();
-            m_currentRSSI = WiFi.RSSI();
-            notifyRP2350StatusChange();
+            if (m_pending.ssid.length() && m_pending.ssid == m_currentSSID) {
+                rememberNetwork(m_pending.ssid, m_pending.password);
+                m_pending = {};
+            }
         }
-
-        // Định kỳ cập nhật RSSI
-        if (now - m_lastStatusBroadcastTime >= 5000) {
-            m_lastStatusBroadcastTime = now;
-            m_currentRSSI = WiFi.RSSI();
-            notifyRP2350StatusChange();
-        }
+        m_currentRSSI = WiFi.RSSI();
         return;
     }
 
-    // 2. Nếu bị MẤT KẾT NỐI (DISCONNECTED)
-    if (m_state == WiFiState::CONNECTED) {
-        // Vừa mới rớt mạng
-        m_state = WiFiState::DISCONNECTED;
+    if (m_state == MS_WIFI_CONNECTED) {
+        m_state = MS_WIFI_DISCONNECTED;
         m_currentSSID = "";
         m_currentIP = "0.0.0.0";
         m_currentRSSI = 0;
-        notifyRP2350StatusChange(); // Gửi lệnh để DWIN hiện Banner cảnh báo màu vàng
     }
 
-    // 3. Cơ chế Quét Ngầm Định Kỳ (Mỗi 10 giây 1 lần) tìm mạng quen thuộc
-    if (m_state == WiFiState::DISCONNECTED) {
-        if (now - m_lastScanTime >= BACKGROUND_SCAN_INTERVAL) {
-            m_lastScanTime = now;
-            attemptAutoReconnect();
-        }
+    if (m_state == MS_WIFI_CONNECTING && now - m_connectStart > CONNECT_TIMEOUT_MS) {
+        m_state = MS_WIFI_DISCONNECTED;
+        m_pending = {};  // Sai mật khẩu / ngoài vùng phủ: không lưu
+    }
+
+    if (m_state == MS_WIFI_DISCONNECTED && !m_scanRunning && !m_savedNetworks.empty() &&
+        now - m_lastScanTime >= BACKGROUND_SCAN_MS) {
+        m_lastScanTime = now;
+        m_scanIsBackground = true;
+        m_scanRunning = (WiFi.scanNetworks(true) == WIFI_SCAN_RUNNING);
     }
 }
 
-bool MakerWiFiManager::attemptAutoReconnect() {
-    if (m_savedNetworks.empty()) {
-        return false; // Không có mạng lưu trong NVS, giữ nguyên Offline
-    }
+void MakerWiFiManager::handleScanResult(int n) {
+    m_scannedSSIDs.clear();
+    for (int i = 0; i < n; ++i) m_scannedSSIDs.push_back(WiFi.SSID(i));
+    WiFi.scanDelete();
 
-    int n = WiFi.scanNetworks(false, false); // Quét nhanh
-    if (n <= 0) return false;
-
-    // So khớp danh sách quét được với danh sách trong NVS theo thứ tự ưu tiên
+    if (!m_scanIsBackground || m_state != MS_WIFI_DISCONNECTED) return;
     for (const auto& saved : m_savedNetworks) {
-        for (int i = 0; i < n; ++i) {
-            if (WiFi.SSID(i) == saved.ssid) {
-                // TÌM THẤY MẠNG QUEN THUỘC -> TỰ ĐỘNG KẾT NỐI LẠI NGAY
-                m_state = WiFiState::CONNECTING;
-                notifyRP2350StatusChange();
-                
+        for (const auto& seen : m_scannedSSIDs) {
+            if (seen == saved.ssid) {
                 WiFi.begin(saved.ssid.c_str(), saved.password.c_str());
-                return true;
+                m_state = MS_WIFI_CONNECTING;
+                m_connectStart = millis();
+                return;
             }
         }
     }
-
-    // Nếu không thấy mạng quen thuộc nào -> Giữ nguyên trạng thái Offline, KHÔNG BẬT AP
-    m_state = WiFiState::DISCONNECTED;
-    return false;
 }
 
 void MakerWiFiManager::triggerScan() {
-    m_state = WiFiState::SCANNING_MANUAL;
-    int n = WiFi.scanNetworks(false, false);
-    m_scannedSSIDs.clear();
-    for (int i = 0; i < n; ++i) {
-        m_scannedSSIDs.push_back(WiFi.SSID(i));
-    }
-    m_state = (WiFi.status() == WL_CONNECTED) ? WiFiState::CONNECTED : WiFiState::DISCONNECTED;
-    // Bắn danh sách SSIDs quét được sang RP2350 để hiện lên bảng chọn mạng DWIN
+    if (m_scanRunning) return;
+    m_scanIsBackground = false;
+    m_scanRunning = (WiFi.scanNetworks(true) == WIFI_SCAN_RUNNING);
 }
 
-bool MakerWiFiManager::connectNewNetwork(const String& ssid, const String& pass) {
-    m_state = WiFiState::CONNECTING;
-    notifyRP2350StatusChange();
-
+void MakerWiFiManager::connectNewNetwork(const String& ssid, const String& pass) {
+    m_pending = {ssid, pass};
     WiFi.disconnect();
     WiFi.begin(ssid.c_str(), pass.c_str());
+    m_state = MS_WIFI_CONNECTING;
+    m_connectStart = millis();
+}
 
-    uint32_t startWait = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - startWait < 8000) {
-        delay(100);
+void MakerWiFiManager::rememberNetwork(const String& ssid, const String& pass) {
+    for (auto it = m_savedNetworks.begin(); it != m_savedNetworks.end(); ++it) {
+        if (it->ssid == ssid) { m_savedNetworks.erase(it); break; }  // Không lưu trùng
     }
-
-    if (WiFi.status() == WL_CONNECTED) {
-        m_state = WiFiState::CONNECTED;
-        m_currentSSID = ssid;
-        m_currentIP = WiFi.localIP().toString();
-        m_currentRSSI = WiFi.RSSI();
-
-        // Lưu vào danh sách NVS
-        WiFiCredential cred = {ssid, pass, 0};
-        m_savedNetworks.insert(m_savedNetworks.begin(), cred);
-        if (m_savedNetworks.size() > 10) m_savedNetworks.pop_back(); // Giới hạn 10 mạng
-        saveCredentialsToNVS();
-
-        notifyRP2350StatusChange(); // Gửi lệnh tắt Banner cảnh báo trên DWIN
-        return true;
-    } else {
-        m_state = WiFiState::DISCONNECTED;
-        notifyRP2350StatusChange();
-        return false;
-    }
+    m_savedNetworks.insert(m_savedNetworks.begin(), {ssid, pass});
+    if (m_savedNetworks.size() > MAX_SAVED) m_savedNetworks.pop_back();
+    saveCredentialsToNVS();
 }
 
 void MakerWiFiManager::forgetNetwork(const String& ssid) {
@@ -143,7 +100,7 @@ void MakerWiFiManager::forgetNetwork(const String& ssid) {
         if (it->ssid == ssid) {
             m_savedNetworks.erase(it);
             saveCredentialsToNVS();
-            break;
+            return;
         }
     }
 }
@@ -152,14 +109,10 @@ void MakerWiFiManager::loadCredentialsFromNVS() {
     m_savedNetworks.clear();
     m_prefs.begin("wifi_cfg", true);
     int count = m_prefs.getInt("count", 0);
-    for (int i = 0; i < count && i < 10; ++i) {
-        String key_s = "s_" + String(i);
-        String key_p = "p_" + String(i);
-        String s = m_prefs.getString(key_s.c_str(), "");
-        String p = m_prefs.getString(key_p.c_str(), "");
-        if (s.length() > 0) {
-            m_savedNetworks.push_back({s, p, i});
-        }
+    for (int i = 0; i < count && i < (int)MAX_SAVED; ++i) {
+        String s = m_prefs.getString(("s_" + String(i)).c_str(), "");
+        String p = m_prefs.getString(("p_" + String(i)).c_str(), "");
+        if (s.length() > 0) m_savedNetworks.push_back({s, p});
     }
     m_prefs.end();
 }
@@ -168,20 +121,8 @@ void MakerWiFiManager::saveCredentialsToNVS() {
     m_prefs.begin("wifi_cfg", false);
     m_prefs.putInt("count", m_savedNetworks.size());
     for (size_t i = 0; i < m_savedNetworks.size(); ++i) {
-        String key_s = "s_" + String(i);
-        String key_p = "p_" + String(i);
-        m_prefs.putString(key_s.c_str(), m_savedNetworks[i].ssid);
-        m_prefs.putString(key_p.c_str(), m_savedNetworks[i].password);
+        m_prefs.putString(("s_" + String(i)).c_str(), m_savedNetworks[i].ssid);
+        m_prefs.putString(("p_" + String(i)).c_str(), m_savedNetworks[i].password);
     }
     m_prefs.end();
-}
-
-void MakerWiFiManager::notifyRP2350StatusChange() {
-    // Đóng gói bản tin UART gửi sang RP2350
-    // Format: WIFI_STATUS:<STATE>:<SSID>:<IP>:<RSSI>\n
-    String stateStr = (m_state == WiFiState::CONNECTED) ? "CONNECTED" :
-                      (m_state == WiFiState::CONNECTING) ? "CONNECTING" : "DISCONNECTED";
-
-    String packet = "WIFI_STATUS:" + stateStr + ":" + m_currentSSID + ":" + m_currentIP + ":" + String(m_currentRSSI) + "\n";
-    Serial.print(packet);
 }

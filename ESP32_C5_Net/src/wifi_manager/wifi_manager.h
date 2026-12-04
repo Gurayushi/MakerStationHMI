@@ -4,58 +4,54 @@
 #include <WiFi.h>
 #include <vector>
 #include <Preferences.h>
+#include "makerstation_protocol.h"
 
 struct WiFiCredential {
     String ssid;
     String password;
-    int priority; // Mức độ ưu tiên kết nối (0 = cao nhất)
 };
 
-enum class WiFiState {
-    CONNECTED,          // Đã kết nối Wi-Fi thành công
-    DISCONNECTED,       // Mất kết nối, đang quét ngầm tìm mạng quen thuộc
-    CONNECTING,         // Đang thực hiện bắt tay kết nối
-    SCANNING_MANUAL     // Đang quét mạng theo yêu cầu của người dùng từ DWIN HMI
-};
-
+// Không bao giờ bật SoftAP. Mất mạng: quét ngầm mỗi 10 s, gặp mạng đã lưu thì tự nối lại.
+// Mọi thao tác quét/kết nối đều bất đồng bộ để loop() (SPI, cảm biến) không bị chặn.
 class MakerWiFiManager {
 public:
-    MakerWiFiManager();
     void begin();
     void loop();
 
-    // Các hàm tương tác với DWIN HMI
-    void triggerScan();                             // Người dùng bấm quét mạng trên màn hình DWIN
-    bool connectNewNetwork(const String& ssid, const String& pass); // Kết nối mạng mới từ bàn phím DWIN
-    void forgetNetwork(const String& ssid);        // Xóa mạng khỏi bộ nhớ NVS
-    
-    // Getter trạng thái
-    WiFiState getState() const { return m_state; }
+    void triggerScan();                                          // Quét theo yêu cầu từ màn hình
+    void connectNewNetwork(const String& ssid, const String& pass); // Lưu vào NVS khi kết nối thành công
+    void forgetNetwork(const String& ssid);
+
+    MsWifiState getState() const { return m_state; }
     String getCurrentSSID() const { return m_currentSSID; }
     String getCurrentIP() const { return m_currentIP; }
     int8_t getRSSI() const { return m_currentRSSI; }
-    
-    // Danh sách mạng quét được gần nhất
     const std::vector<String>& getScannedNetworks() const { return m_scannedSSIDs; }
 
 private:
     void loadCredentialsFromNVS();
     void saveCredentialsToNVS();
-    bool attemptAutoReconnect();                    // Quét ngầm và tự kết nối lại mạng trong NVS
-    void notifyRP2350StatusChange();                // Gửi thông báo trạng thái sang RP2350 qua UART
+    void rememberNetwork(const String& ssid, const String& pass);
+    void handleScanResult(int n);
 
-    WiFiState m_state;
+    static constexpr uint32_t BACKGROUND_SCAN_MS = 10000;
+    static constexpr uint32_t CONNECT_TIMEOUT_MS = 15000;
+    static constexpr size_t   MAX_SAVED = 10;
+
+    MsWifiState m_state = MS_WIFI_DISCONNECTED;
     String m_currentSSID;
-    String m_currentIP;
-    int8_t m_currentRSSI;
+    String m_currentIP = "0.0.0.0";
+    int8_t m_currentRSSI = 0;
 
-    std::vector<WiFiCredential> m_savedNetworks;   // Tối đa 10 profile mạng lưu trong Flash NVS
+    std::vector<WiFiCredential> m_savedNetworks;  // Phần tử đầu = ưu tiên cao nhất
     std::vector<String> m_scannedSSIDs;
+    WiFiCredential m_pending;                     // Mạng mới đang thử, chỉ lưu khi nối được
+    bool m_scanIsBackground = false;
+    bool m_scanRunning = false;
 
     Preferences m_prefs;
-    uint32_t m_lastScanTime;
-    uint32_t m_lastStatusBroadcastTime;
-    const uint32_t BACKGROUND_SCAN_INTERVAL = 10000; // 10 giây quét ngầm 1 lần khi mất Wi-Fi
+    uint32_t m_lastScanTime = 0;
+    uint32_t m_connectStart = 0;
 };
 
 extern MakerWiFiManager WiFiMgr;

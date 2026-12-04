@@ -2,111 +2,61 @@
 
 ESP32RotaryEncoder KnobEncoder;
 
-// Bảng chuyển đổi trạng thái xám (Gray code state table) chống dội xung
-static const int8_t KNOB_ROTARY_TABLE[] = {
-    0, -1,  1,  0,
-    1,  0,  0, -1,
-   -1,  0,  0,  1,
-    0,  1, -1,  0
-};
+// Bảng chuyển trạng thái Gray code: bỏ qua các bước nhảy không hợp lệ do dội tiếp điểm
+static const int8_t kQuad[16] = {0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0};
 
-static void IRAM_ATTR encoder_isr_handler() {
-    KnobEncoder.handleInterrupt();
-}
-
-ESP32RotaryEncoder::ESP32RotaryEncoder()
-    : m_encoderCount(0)
-    , m_lastState(0)
-    , m_btnLastState(HIGH)
-    , m_btnPressTime(0)
-    , m_btnReleaseTime(0)
-    , m_btnHoldTriggered(false)
-    , m_clickCount(0)
-    , m_pendingEventType(EncoderEventType::NONE)
-    , m_pendingDelta(0) {
-}
+static void IRAM_ATTR encoderIsr() { KnobEncoder.handleInterrupt(); }
 
 void ESP32RotaryEncoder::begin() {
-    // 1. Cấu hình chân Pha A & B kèm điện trở kéo lên nội bộ
     pinMode(ENCODER_PIN_CLK, INPUT_PULLUP);
     pinMode(ENCODER_PIN_DT, INPUT_PULLUP);
     pinMode(ENCODER_PIN_SW, INPUT_PULLUP);
-
-    m_lastState = (digitalRead(ENCODER_PIN_CLK) << 1) | digitalRead(ENCODER_PIN_DT);
-
-    // 2. Gắn ngắt trên cả 2 chân Pha A và Pha B để đạt độ phân giải 4X
-    attachInterrupt(digitalPinToInterrupt(ENCODER_PIN_CLK), encoder_isr_handler, CHANGE);
-    attachInterrupt(digitalPinToInterrupt(ENCODER_PIN_DT), encoder_isr_handler, CHANGE);
+    m_lastAB = (digitalRead(ENCODER_PIN_CLK) << 1) | digitalRead(ENCODER_PIN_DT);
+    attachInterrupt(digitalPinToInterrupt(ENCODER_PIN_CLK), encoderIsr, CHANGE);
+    attachInterrupt(digitalPinToInterrupt(ENCODER_PIN_DT), encoderIsr, CHANGE);
 }
 
 void IRAM_ATTR ESP32RotaryEncoder::handleInterrupt() {
-    uint8_t currState = (digitalRead(ENCODER_PIN_CLK) << 1) | digitalRead(ENCODER_PIN_DT);
-    uint8_t index = (m_lastState << 2) | currState;
-    m_encoderCount += KNOB_ROTARY_TABLE[index & 0x0F];
-    m_lastState = currState;
+    uint8_t ab = (digitalRead(ENCODER_PIN_CLK) << 1) | digitalRead(ENCODER_PIN_DT);
+    m_edges += kQuad[((m_lastAB << 2) | ab) & 0x0F];
+    m_lastAB = ab;
+}
+
+int16_t ESP32RotaryEncoder::detents() const {
+    return (int16_t)(m_edges / 4);  // Đọc 32 bit là nguyên tử trên RISC-V, không cần khóa ngắt
+}
+
+MsButtonEvent ESP32RotaryEncoder::takeButtonEvent() {
+    MsButtonEvent e = m_event;
+    m_event = MS_BTN_NONE;
+    return e;
 }
 
 void ESP32RotaryEncoder::loop() {
     uint32_t now = millis();
+    bool down = digitalRead(ENCODER_PIN_SW) == LOW;
 
-    // 1. Kiểm tra sự kiện xoay núm (Xử lý 4 nấc = 1 click xúc giác)
-    if (m_encoderCount >= 4) {
-        m_pendingEventType = EncoderEventType::ROTATE_CW;
-        m_pendingDelta = m_encoderCount / 4;
-        m_encoderCount = 0;
-    } else if (m_encoderCount <= -4) {
-        m_pendingEventType = EncoderEventType::ROTATE_CCW;
-        m_pendingDelta = m_encoderCount / 4;
-        m_encoderCount = 0;
-    }
-
-    // 2. Kiểm tra sự kiện nút nhấn tích hợp (Active LOW)
-    bool btnState = digitalRead(ENCODER_PIN_SW);
-
-    if (btnState == LOW && m_btnLastState == HIGH) {
-        // Nhấn xuống
-        m_btnPressTime = now;
-        m_btnHoldTriggered = false;
-        delay(5); // Chống dội phím (Debounce 5ms)
-    } else if (btnState == LOW && m_btnLastState == LOW) {
-        // Đang giữ nút
-        if (!m_btnHoldTriggered && (now - m_btnPressTime > 600)) {
-            m_btnHoldTriggered = true;
-            m_pendingEventType = EncoderEventType::BUTTON_HOLD;
+    // Chống dội: chỉ nhận trạng thái mới khi cách lần đổi trước >= 20 ms
+    if (down != m_btnDown && now - m_btnChangeAt >= 20) {
+        m_btnDown = down;
+        m_btnChangeAt = now;
+        if (down) {
+            m_pressAt = now;
+            m_holdFired = false;
+        } else {
+            m_releaseAt = now;
+            if (!m_holdFired) m_clicks++;
         }
-    } else if (btnState == HIGH && m_btnLastState == LOW) {
-        // Vừa nhả nút
-        m_btnReleaseTime = now;
-        uint32_t pressDuration = m_btnReleaseTime - m_btnPressTime;
-        if (!m_btnHoldTriggered && pressDuration > 30) {
-            m_clickCount++;
-        }
-        delay(5);
     }
 
-    // Xử lý Click đơn hoặc Double click
-    if (m_clickCount > 0 && (now - m_btnReleaseTime > 250)) {
-        if (m_clickCount == 1) {
-            m_pendingEventType = EncoderEventType::BUTTON_CLICK;
-        } else if (m_clickCount >= 2) {
-            m_pendingEventType = EncoderEventType::BUTTON_DOUBLE;
-        }
-        m_clickCount = 0;
+    if (m_btnDown && !m_holdFired && now - m_pressAt > 600) {
+        m_holdFired = true;
+        m_clicks = 0;
+        m_event = MS_BTN_HOLD;
     }
 
-    m_btnLastState = btnState;
-}
-
-bool ESP32RotaryEncoder::getEvent(EncoderEvent* outEvent) {
-    if (!outEvent) return false;
-
-    if (m_pendingEventType != EncoderEventType::NONE) {
-        outEvent->type = m_pendingEventType;
-        outEvent->delta = m_pendingDelta;
-
-        m_pendingEventType = EncoderEventType::NONE;
-        m_pendingDelta = 0;
-        return true;
+    if (!m_btnDown && m_clicks > 0 && now - m_releaseAt > 250) {
+        m_event = (m_clicks == 1) ? MS_BTN_CLICK : MS_BTN_DOUBLE;
+        m_clicks = 0;
     }
-    return false;
 }

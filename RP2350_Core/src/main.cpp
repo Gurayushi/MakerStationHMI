@@ -1,204 +1,136 @@
+// RP2350 (board Pico 2, Arduino-Pico)
+//  - Core 0: dành cho scope (PIO/DMA) và DDS. CHƯA TRIỂN KHAI, hiện chỉ nháy LED.
+//  - Core 1: màn hình DWIN (UART0) + SPI master sang ESP32-C5.
+// Trạm hàn Goot chạy trên ESP32-C5; RP2350 chỉ gửi lệnh và hiển thị.
 #include <Arduino.h>
-#include "pico/multicore.h"
-#include "pico/stdlib.h"
-#include "hardware/uart.h"
-#include "soldering/goot_pid.h"
-#include "ir/ir_smart_remote.h"
+#include "makerstation_protocol.h"
 #include "comm/spi_bridge.h"
+#include "ui/dwin_hmi.h"
 
-// Cổng UART0 nối Màn hình DWIN 7" (1024x600 IPS) - DO CORE 1 QUẢN TRỊ
-#define DWIN_UART_ID    uart0
-#define DWIN_BAUD_RATE  921600
-#define DWIN_TX_PIN     0
-#define DWIN_RX_PIN     1
+#define DWIN_TX_PIN   0
+#define DWIN_RX_PIN   1
+#define CONT_IN_PIN   27   // Ngõ ra DO của module LM393 thông mạch (cấp 3.3 V; GP27 là chân ADC, không chịu 5 V)
 
-// Đèn LED nhịp tim hệ thống
-#define HEARTBEAT_LED_PIN 25
+enum DmmMode : uint8_t { DMM_VDC, DMM_VAC, DMM_RES, DMM_CONT };
 
-// ==============================================================================
-// VÙNG NHỚ CHIA SẺ LIÊN NHÂN (INTER-CORE SHARED TELEMETRY BUFFERS)
-// ==============================================================================
-// 1. Dữ liệu từ Core 0 đẩy sang Core 1 (Đo đạc Lab -> Vẽ lên DWIN)
-volatile float    g_shared_dmm_voltage = 0.0f;
-volatile float    g_shared_dmm_current = 0.0f;
-volatile float    g_shared_dmm_resistance = 0.0f;
-volatile uint8_t  g_shared_dmm_mode = 0; // 0=V_DC, 1=V_AC, 2=OHM, 3=CONT, 4=CAP, 5=DIODE
-volatile uint16_t g_shared_scope_vpp = 0;
-volatile uint32_t g_shared_scope_freq = 1000;
+// Chỉ Core 1 dùng các biến dưới đây
+static MsTelemetry s_tel = {};
+static uint32_t s_telOkAt = 0;
+static bool s_telEver = false;
+static DmmMode s_dmmMode = DMM_VDC;
 
-// 2. Dữ liệu từ Core 1 đẩy sang Core 0 (Lệnh cài đặt từ DWIN -> Phần cứng)
-volatile uint8_t  g_shared_dds_shape = 0;   // 0=Sine, 1=Square, 2=Triangle, 3=Sawtooth
-volatile uint32_t g_shared_dds_freq = 1000; // 1 Hz - 20 MHz
-volatile uint16_t g_shared_dds_amp_mv = 3300; // 100mV - 24000mV
+// Một ô lệnh chờ gửi ở lượt SPI kế tiếp (<= 50 ms).
+// shortcut: bấm 2 nút trong cùng 50 ms thì chỉ lệnh sau được gửi; đủ cho thao tác tay, cần hàng đợi nếu có macro tự động.
+static uint8_t s_pendingCmd = MS_CMD_POLL;
+static uint8_t s_pendingPayload[4];
+static size_t  s_pendingLen = 0;
 
-// Bộ đệm lưu trữ Top 10 tasks nhận từ ESP32-C5 qua SPI0 25MHz
-SystemTelemetryPacket g_telemetry_data;
+static void queueCommand(uint8_t cmd, const void* payload, size_t len) {
+    s_pendingCmd = cmd;
+    s_pendingLen = len;
+    if (len) memcpy(s_pendingPayload, payload, len);
+}
 
-// ==============================================================================
-// CORE 1: TỔNG ĐẠO DIỄN HMI DWIN, GIAO TIẾP SPI0 ESP32-C5 & TRẠM HÀN GOOT PID 50Hz
-// ==============================================================================
-void core1_entry_loop() {
-    // 1. Khởi tạo Trạm hàn Goot RX-80HRT trên Core 1
-    GootController.begin();
+static void setSolderTarget(uint16_t c) {
+    queueCommand(MS_CMD_SOLDER_SET_TARGET, &c, sizeof(c));
+}
 
-    // 2. Khởi tạo UART0 giao tiếp Màn hình DWIN 7" (921600 bps)
-    uart_init(DWIN_UART_ID, DWIN_BAUD_RATE);
-    gpio_set_function(DWIN_TX_PIN, GPIO_FUNC_UART);
-    gpio_set_function(DWIN_RX_PIN, GPIO_FUNC_UART);
-    uart_set_hw_flow(DWIN_UART_ID, false, false);
-    uart_set_format(DWIN_UART_ID, 8, 1, UART_PARITY_NONE);
+extern "C" void dwin_platform_uart_write(const uint8_t* data, size_t len) {
+    Serial1.write(data, len);
+}
 
-    // 3. Khởi tạo Cầu nối SPI0 Master 25MHz 2 chiều với ESP32-C5
-    SPIBridge.begin();
-
-    uint32_t lastDWINRenderTime = 0;
-    uint32_t lastSPIPollTime = 0;
-
-    while (true) {
-        uint32_t now = to_ms_since_boot(get_absolute_time());
-
-        // A. Vòng lặp PID Trạm hàn cứng 50Hz (20ms/lần) độc lập
-        GootController.loop50Hz();
-
-        // B. Tiếp nhận & Xử lý sự kiện cảm ứng từ Màn hình DWIN qua UART0
-        if (uart_is_readable(DWIN_UART_ID)) {
-            uint8_t h1 = uart_getc(DWIN_UART_ID);
-            if (h1 == 0x5A) {
-                uint8_t h2 = uart_getc(DWIN_UART_ID);
-                if (h2 == 0xA5) {
-                    uint8_t len = uart_getc(DWIN_UART_ID);
-                    uint8_t cmd = uart_getc(DWIN_UART_ID); // 0x83 = Touch/Key Event
-                    if (cmd == 0x83 && len >= 4) {
-                        uint8_t vp_h = uart_getc(DWIN_UART_ID);
-                        uint8_t vp_l = uart_getc(DWIN_UART_ID);
-                        uint16_t vp = (vp_h << 8) | vp_l;
-                        uint8_t data_len = uart_getc(DWIN_UART_ID);
-                        uint16_t touch_val = 0;
-                        if (data_len >= 1) {
-                            touch_val = (uart_getc(DWIN_UART_ID) << 8) | uart_getc(DWIN_UART_ID);
-                        }
-
-                        // --- Phân tích lệnh cảm ứng ---
-                        if (vp == 0x0300) { // Cài đặt nhiệt độ trạm hàn (°C)
-                            GootController.setTargetTemperature(touch_val);
-                        } else if (vp == 0x0302) { // Bật/Tắt gia nhiệt
-                            GootController.setHeaterState(touch_val != 0);
-                        } else if (vp == 0x0304) { // Kích hoạt Boost
-                            GootController.triggerBoost(50, 30000);
-                        } else if (vp == 0x0400) { // Cài đặt dạng sóng phát DDS -> Gửi sang Core 0
-                            g_shared_dds_shape = (uint8_t)touch_val;
-                        } else if (vp == 0x0402) { // Cài đặt tần số DDS -> Gửi sang Core 0
-                            g_shared_dds_freq = touch_val * 100;
-                        } else if (vp == 0x0700) { // Lệnh Kill Task từ DWIN -> Bắn sang ESP32-C5 qua SPI
-                            SPIBridge.sendKillProcess(touch_val);
-                        } else if (vp == 0x0702) { // Lệnh Restart Task -> Bắn sang ESP32-C5 qua SPI
-                            SPIBridge.sendRestartProcess(touch_val);
-                        }
-                    }
-                }
-            }
-        }
-
-        // C. Giao tiếp 2 chiều Song Công Toàn Phần (Full-Duplex SPI) với ESP32-C5
-        // Nếu ESP32 kéo chân IRQ hoặc định kỳ mỗi 500ms -> Kéo dữ liệu Telemetry về
-        if (SPIBridge.isDataReady() || (now - lastSPIPollTime >= 500)) {
-            lastSPIPollTime = now;
-            if (SPIBridge.fetchTelemetry(&g_telemetry_data)) {
-                // Xử lý sự kiện Xoay Núm Vô Cấp EC11 (Mỗi nấc xoay điều chỉnh 5°C nhiệt độ trạm hàn)
-                if (g_telemetry_data.encoder_delta != 0) {
-                    SolderingTelemetry telem = GootController.getTelemetry();
-                    int16_t newTarget = telem.targetTempC + (g_telemetry_data.encoder_delta * 5);
-                    if (newTarget < 100) newTarget = 100;
-                    if (newTarget > 450) newTarget = 450;
-                    GootController.setTargetTemperature(newTarget);
-                }
-
-                // Xử lý sự kiện Nút nhấn tích hợp trên núm vặn
-                if (g_telemetry_data.encoder_button_event == 1) { // Click đơn: Bật/Tắt gia nhiệt
-                    SolderingTelemetry telem = GootController.getTelemetry();
-                    GootController.setHeaterState(telem.state == SolderingState::OFF);
-                } else if (g_telemetry_data.encoder_button_event == 3) { // Nhấn giữ: Kích hoạt Boost +50°C
-                    GootController.triggerBoost(50, 30000);
-                }
-            }
-        }
-
-        // D. Render đồ thị & Cập nhật biến số lên DWIN 7" (Tốc độ 60 FPS = 16ms)
-        if (now - lastDWINRenderTime >= 16) {
-            lastDWINRenderTime = now;
-            
-            // 1. Cập nhật nhiệt độ trạm hàn Goot lên VP 0x0310
-            SolderingTelemetry telem = GootController.getTelemetry();
-            uint8_t gootPacket[8] = {
-                0x5A, 0xA5, 0x05, 0x82,
-                0x03, 0x10,
-                (uint8_t)(telem.currentTempC >> 8),
-                (uint8_t)(telem.currentTempC & 0xFF)
-            };
-            for (int i = 0; i < 8; ++i) uart_putc(DWIN_UART_ID, gootPacket[i]);
-
-            // 2. Cập nhật số đo DMM từ gói tin SPI ESP32-C5 (ADS1115 16-bit) lên VP 0x0210
-            uint16_t volt_raw = g_telemetry_data.dmm_voltage_x100; // Ví dụ 12.05V -> 1205
-            uint8_t dmmPacket[8] = {
-                0x5A, 0xA5, 0x05, 0x82,
-                0x02, 0x10,
-                (uint8_t)(volt_raw >> 8),
-                (uint8_t)(volt_raw & 0xFF)
-            };
-            for (int i = 0; i < 8; ++i) uart_putc(DWIN_UART_ID, dmmPacket[i]);
-
-            // 3. Cập nhật trạng thái Wi-Fi & CPU Load từ ESP32 lên DWIN Header (VP 0x0150)
-            uint8_t wifiPacket[8] = {
-                0x5A, 0xA5, 0x05, 0x82,
-                0x01, 0x50,
-                0x00,
-                g_telemetry_data.wifi_connected
-            };
-            for (int i = 0; i < 8; ++i) uart_putc(DWIN_UART_ID, wifiPacket[i]);
-        }
-
-        tight_loop_contents();
+static void onTouch(uint16_t vp, uint16_t value) {
+    switch (vp) {
+        case DWIN_TOUCH_SOLDER_PRESET_250: setSolderTarget(250); break;
+        case DWIN_TOUCH_SOLDER_PRESET_300: setSolderTarget(300); break;
+        case DWIN_TOUCH_SOLDER_PRESET_350: setSolderTarget(350); break;
+        case DWIN_TOUCH_SOLDER_PRESET_400: setSolderTarget(400); break;
+        case DWIN_VP_GOOT_T_SET:           setSolderTarget(value); break;   // Nút ±5 °C gửi giá trị mới
+        case DWIN_TOUCH_SOLDER_BOOST:      queueCommand(MS_CMD_SOLDER_BOOST, nullptr, 0); break;
+        case DWIN_TOUCH_DMM_VDC:  s_dmmMode = DMM_VDC; break;
+        case DWIN_TOUCH_DMM_VAC:  s_dmmMode = DMM_VAC; break;
+        case DWIN_TOUCH_DMM_RES:  s_dmmMode = DMM_RES; break;
+        case DWIN_TOUCH_DMM_CONT: s_dmmMode = DMM_CONT; break;
+        case DWIN_TOUCH_TASK_KILL:
+        case DWIN_TOUCH_TASK_RESTART:
+            // Giao diện chưa có chỗ chọn tiến trình (PID). Không gửi lệnh để tránh kill nhầm.
+            break;
+        default: break;  // Scope Run/Stop, Auto: scope chưa triển khai
     }
 }
 
-// ==============================================================================
-// CORE 0: CỖ MÁY ĐO ĐẠC LAB, LẤY MẪU DMA ADC & PHÁT TÍN HIỆU DAC 12-16 BIT
-// ==============================================================================
+static void renderDwin() {
+    bool link = s_telEver && (millis() - s_telOkAt < 1000);
+
+    // Trạm hàn
+    dwin_write_vp_s16(DWIN_VP_GOOT_T_ACT, link ? s_tel.solder_temp_c : 0);
+    if (link) dwin_write_vp_u16(DWIN_VP_GOOT_T_SET, s_tel.solder_target_c);
+    dwin_write_vp_u16(DWIN_VP_GOOT_POWER_PCT, link ? s_tel.solder_power_pct : 0);
+
+    // DMM: chỉ V DC (ADS1115) và thông mạch (LM393) có phần cứng/firmware
+    uint16_t value = 0;
+    const char* unit;
+    switch (s_dmmMode) {
+        case DMM_VDC:
+            if (link && (s_tel.sensor_flags & MS_SENSOR_ADS1115)) { value = s_tel.dmm_voltage_x100; unit = "V DC"; }
+            else unit = link ? "V DC: no ADS1115" : "NO LINK ESP32";
+            break;
+        case DMM_CONT:
+            unit = digitalRead(CONT_IN_PIN) == LOW ? "CONT: BEEP" : "CONT: OPEN";
+            break;
+        case DMM_VAC: unit = "V AC: chua co"; break;
+        default:      unit = "OHM: chua co"; break;
+    }
+    dwin_write_vp_u16(DWIN_VP_DMM_VALUE, value);
+    dwin_write_string(DWIN_VP_DMM_UNIT, unit);
+
+    // Nhiệt độ phòng (SHT31) hiển thị ở ô nhiệt độ trên Dashboard
+    if (link && (s_tel.sensor_flags & MS_SENSOR_SHT31)) dwin_write_vp_s16(DWIN_VP_WEATHER_TEMP_C, s_tel.env_temp_x10);
+
+    dwin_write_vp_s16(DWIN_VP_RP2350_TEMP_C, (int16_t)lroundf(analogReadTemp() * 10.0f));
+}
+
+// ---------------- Core 0 ----------------
 void setup() {
-    // 1. Khởi tạo đèn LED nhịp tim
-    gpio_init(HEARTBEAT_LED_PIN);
-    gpio_set_dir(HEARTBEAT_LED_PIN, GPIO_OUT);
-
-    // 2. Khởi tạo Dải Bus Song Song DAC (GPIO 8 - 15) và ADC (GPIO 16 - 23)
-    for (int pin = 8; pin <= 15; ++pin) {
-        gpio_init(pin);
-        gpio_set_dir(pin, GPIO_OUT);
-    }
-    for (int pin = 16; pin <= 23; ++pin) {
-        gpio_init(pin);
-        gpio_set_dir(pin, GPIO_IN);
-    }
-
-    // 3. Khởi chạy CORE 1 (Đánh thức Nhân HMI, Mạng & Trạm hàn Goot)
-    multicore_launch_core1(core1_entry_loop);
+    pinMode(LED_BUILTIN, OUTPUT);
 }
 
 void loop() {
-    static uint32_t lastHeartbeat = 0;
-    uint32_t now = millis();
+    digitalWrite(LED_BUILTIN, (millis() / 500) & 1);  // Nhịp tim 1 Hz
+    delay(10);
+}
 
-    // 1. Nhấp nháy đèn LED nhịp tim (1 Hz)
-    if (now - lastHeartbeat >= 500) {
-        lastHeartbeat = now;
-        gpio_xor_mask(1ul << HEARTBEAT_LED_PIN);
+// ---------------- Core 1 ----------------
+void setup1() {
+    Serial1.setTX(DWIN_TX_PIN);
+    Serial1.setRX(DWIN_RX_PIN);
+    Serial1.setFIFOSize(256);
+    Serial1.begin(DWIN_DEFAULT_BAUD_RATE);
+    pinMode(CONT_IN_PIN, INPUT);
+    dwin_register_touch_callback(onTouch);
+    SPIBridge.begin();
+}
+
+void loop1() {
+    while (Serial1.available()) dwin_process_rx_byte((uint8_t)Serial1.read());  // Không bao giờ chờ byte
+
+    uint32_t now = millis();
+    static uint32_t lastPoll = 0, lastRender = 0;
+
+    if (now - lastPoll >= MS_POLL_MS) {
+        lastPoll = now;
+        MsTelemetry t;
+        if (SPIBridge.exchange(s_pendingCmd, s_pendingPayload, s_pendingLen, &t)) {
+            s_tel = t;
+            s_telOkAt = now;
+            s_telEver = true;
+        }
+        s_pendingCmd = MS_CMD_POLL;  // Lệnh đã nằm trên dây; ESP32 tự kiểm CRC trước khi làm
+        s_pendingLen = 0;
     }
 
-    // 2. Thu thập dữ liệu ADC 100-130 MSPS DMA siêu tốc (PIO0 trên GPIO 16 - 23)
-    // Tự động kích hoạt Trigger Edge và đẩy sang Ring Buffer
-    g_shared_scope_vpp = 3300;
-    g_shared_scope_freq = 1000;
-
-    // 3. Băm xung phát sóng DAC R-2R / DAC 12-16 bit trên GPIO 8 - 15
-
-    tight_loop_contents();
+    if (now - lastRender >= 100) {
+        lastRender = now;
+        renderDwin();
+    }
 }

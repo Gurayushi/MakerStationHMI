@@ -1,184 +1,87 @@
-# MakerStation HMI: Cẩm Nang Quy Trình Vận Hành Toàn Diện (Master Workflow Guide)
+# MakerStation HMI: Quy trình vận hành
 
-Tài liệu này đóng vai trò là **Sổ tay hướng dẫn quy trình vận hành thực tế (Standard Operating Procedures & Workflows)** của trạm đo kiểm, gia công điện tử thông minh **MakerStation HMI**. Tài liệu mô tả chi tiết từng bước thao tác chạm trên màn hình DWIN 7", sự phối hợp liên nhân thời gian thực (RP2350 Core 0, Core 1) và cơ chế giao tiếp bus SPI cao tốc với chip mạng ESP32-C5.
+Tài liệu mô tả **những gì firmware hiện tại làm được**. Phần chưa có được ghi rõ ở cuối mỗi chương.
 
----
-
-## 🧭 MỤC LỤC CÁC QUY TRÌNH VẬN HÀNH
-
-- [Chương 1: Quy Trình Khởi Động & Quản Lý Mạng Wi-Fi Thông Minh](#chương-1-quy-trình-khởi-động--quản-lý-mạng-wi-fi-thông-minh)
-- [Chương 2: Quy Trình Giám Sát Tài Nguyên & Diệt Tiến Trình PC](#chương-2-quy-trình-giám-sát-tài-nguyên--diệt-tiến-trình-pc)
-- [Chương 3: Quy Trình Vận Hành Trạm Hàn Mũi Goot RX-80HRT](#chương-3-quy-trình-vận-hành-trạm-hàn-mũi-goot-rx-80hrt)
-- [Chương 4: Quy Trình Đo Đạc Đồng Hồ Vạn Năng Số Thông Minh (Smart DMM)](#chương-4-quy-trình-đo-đạc-đồng-hồ-vạn-năng-số-thông-minh-smart-dmm)
-- [Chương 5: Quy Trình Đo Kiểm Máy Hiện Sóng 2 Kênh Siêu Tốc (Dual Scope)](#chương-5-quy-trình-đo-kiểm-máy-hiện-sóng-2-kênh-siêu-tốc-dual-scope)
-- [Chương 6: Quy Trình Phát Sóng Mẫu DDS & Băm Xung PWM](#chương-6-quy-trình-phát-sóng-mẫu-dds--băm-xung-pwm)
-- [Chương 7: Quy Trình Điều Khiển Hồng Ngoại Vạn Năng & Học Lệnh (Smart IR)](#chương-7-quy-trình-điều-khiển-hồng-ngoại-vạn-năng--học-lệnh-smart-ir)
-- [Chương 8: Quy Trình Nạp Flash & Cứu Hộ Firmware 3 Chiều](#chương-8-quy-trình-nạp-flash--cứu-hộ-firmware-3-chiều)
+Số trang DWIN (theo `RP2350_Core/src/ui/dwin_hmi.h`): 0 Dashboard, 1 Oscilloscope, 2 Multimeter, 3 Goot Solder, 4 Signal Gen, 5 Macro Deck, 6 Device Manager, 7 Task Manager, 8 SSH Terminal.
 
 ---
 
-## CHƯƠNG 1: QUY TRÌNH KHỞI ĐỘNG & QUẢN LÝ MẠNG WI-FI THÔNG MINH
+## 1. Khởi động
 
-### 1. Sơ đồ luồng trạng thái mạng:
-```text
-[CẤP NGUỒN TRẠM MAKERSTATION]
-             │
-             ├──► 1. Màn hình DWIN 7" hiện Dashboard (Trang 0) trong 0.5s
-             ├──► 2. RP2350 Core 0 kích hoạt DMA Scope & DMM (Chế độ Standalone Offline)
-             │
-             ▼
-[ESP32-C5 QUÉT BỘ NHỚ NVS TÌM PROFILE MẠNG (Tối đa 10 mạng)]
-             │
-             ├──► [TÌM THẤY WI-FI QUEN THUỘC TRONG TẦM QUÉT]
-             │         │
-             │         ▼
-             │    [TỰ ĐỘNG KẾT NỐI LẠI NGAY (Auto-Reconnect)]
-             │    - Ẩn banner cảnh báo trên DWIN Header.
-             │    - Khởi chạy luồng SSH Telemetry 1.0s đồng bộ PC.
-             │
-             └──► [KHÔNG THẤY MẠNG QUEN THUỘC]
-                       │
-                       ▼
-                  [GIỮ NGUYÊN OFFLINE - KHÔNG BẬT SOFTAP RÁC]
-                  - Hiện Banner cảnh báo màu vàng trên Header DWIN (WIFI_DISCONNECTED).
-                  - Tiếp tục quét ngầm định kỳ mỗi 10 giây.
-```
+1. Cấp nguồn 24 V. Màn hình DWIN hiện trang 0.
+2. RP2350 hỏi ESP32-C5 qua SPI mỗi 50 ms. Nếu hơn 1 s không nhận được khung hợp lệ, các ô số của trạm hàn về 0 và ô DMM hiện `NO LINK ESP32`.
+3. Trạm hàn khởi động ở trạng thái **TẮT**.
+4. ESP32-C5 tự kết nối Wi-Fi đã lưu (tối đa 10 mạng, lưu khi kết nối thành công) và quét lại mỗi 10 s khi mất mạng. Không bật SoftAP.
 
-### 2. Thao tác kết nối mạng Wi-Fi mới tại nơi làm việc:
-1. **Bước 1:** Khi thấy Banner cảnh báo màu vàng trên đỉnh màn hình DWIN, chạm tay trực tiếp vào **Banner Cảnh Báo (`CMD_GOTO_WIFI`)**.
-2. **Bước 2:** Màn hình tự động chuyển sang **Trang 8 (Wi-Fi Settings)** và kích hoạt lệnh `CMD_WIFI_SCAN` gửi sang ESP32-C5 qua SPI.
-3. **Bước 3:** Danh sách các mạng quét được hiển thị trên bảng chọn. Chạm ngón tay chọn SSID mong muốn.
-4. **Bước 4:** Màn hình DWIN tự động bung **Bàn phím ảo QWERTY 75%** ở nửa dưới màn hình.
-5. **Bước 5:** Gõ mật khẩu Wi-Fi trực tiếp trên màn hình cảm ứng và bấm phím **`[ ENTER / CONNECT ]`**.
-6. **Bước 6:** ESP32-C5 thực hiện bắt tay kết nối, lưu profile vào Flash NVS, và tự động ẩn Banner cảnh báo trở lại trạng thái `WIFI_CONNECTED`.
+Chưa có: trang cài Wi-Fi và bàn phím ảo trên DWIN. Lệnh `WIFI_SCAN` / `WIFI_CONNECT` đã có trong giao thức SPI và phía ESP32, nhưng giao diện chưa có nút gọi.
 
 ---
 
-## CHƯƠNG 2: QUY TRÌNH GIÁM SÁT TÀI NGUYÊN & DIỆT TIẾN TRÌNH PC
+## 2. Trạm hàn Goot (trang 3 + núm vặn EC11)
 
-### 1. Sơ đồ luồng thu thập và xử lý tiến trình:
-```text
-[MÁY TÍNH PC / WORKSTATION]
-             │
-             │ (Kênh SSH không dây qua Wi-Fi 6 - Chu kỳ 1.0 Giây)
-             ▼
-[ESP32-C5: BÓC TÁCH TOP 10 TIẾN TRÌNH NẶNG NHẤT]
-- Linux: ps -eo pid,comm,%cpu,%mem --sort=-%cpu
-- Windows: Get-Process | Sort-Object CPU -Descending
-             │
-             │ (Đẩy qua Bus SPI 25 MHz vào biến SystemTelemetryPacket)
-             ▼
-[RP2350 CORE 1: RENDER LÊN MÀN HÌNH DWIN 7" (VP 0x0400)]
-```
+| Thao tác | Kết quả |
+| :--- | :--- |
+| Nhấn núm EC11 | Bật / tắt heater. Bật lại cũng xóa lỗi đã chốt |
+| Xoay núm | ±5 °C mỗi nấc (100–450 °C) |
+| Giữ núm 0.6 s | Boost +50 °C trong 30 s (tối đa 450 °C), rồi về nhiệt độ đã đặt |
+| Chạm preset 250 / 300 / 350 / 400 | Đặt nhiệt độ **và bật heater** |
+| Chạm BOOST | Boost (chỉ khi đang gia nhiệt) |
+| Để yên tay hàn 3 phút | Standby 200 °C |
+| Để yên 10 phút | Sleep (tắt heater) |
+| Cầm tay hàn lên | Về đúng nhiệt độ đã đặt |
 
-### 2. Thao tác diệt tiến trình bị treo / quá tải CPU:
-1. **Bước 1:** Trên màn hình DWIN, vuốt mở Drawer bên phải hoặc chọn **Trang 7 (Remote Process Monitor)**.
-2. **Bước 2:** Quan sát danh sách 10 tiến trình chiếm nhiều CPU/RAM nhất (được cập nhật liên tục mỗi giây).
-3. **Bước 3:** **Chạm và giữ ngón tay 0.8 giây (800ms Long-Press)** vào dòng tiến trình cần can thiệp (ví dụ: tiến trình render bị đơ).
-4. **Bước 4:** Màn hình bung **Pop-up Hành Động Màu Đỏ / Vàng**:
-   - Chạm nút đỏ **`[ KILL -9 ]`**: RP2350 Core 1 gửi gói tin SPI `CMD_KILL_PID` sang ESP32-C5 $\rightarrow$ ESP32 thực thi lệnh `kill -9 <PID>` (Linux) hoặc `Stop-Process -Id <PID> -Force` (Windows). Tiến trình bị đóng lập tức.
-   - Chạm nút vàng **`[ RESTART ]`**: Gửi lệnh khởi động lại tiến trình/dịch vụ.
-5. **Bước 5:** Bảng danh sách tự động cập nhật lại thông số sau khi tiến trình đã bị tiêu diệt.
+Màn hình hiển thị: nhiệt độ thực (VP 0x0300), nhiệt độ đặt (0x0302), % công suất (0x0310).
+
+Khi gặp lỗi (cảm biến hỏng, quá 480 °C, cấp nhiệt mà nhiệt không lên), heater tắt và **giữ tắt** cho tới khi nhấn núm bật lại. Xem [soldering_hardware_guide.md](ESP32_C5_Net/src/soldering/soldering_hardware_guide.md).
+
+Chưa có: hiển thị chữ trạng thái (STANDBY / SLEEP / LỖI) trên màn hình, nút HEAT ON/OFF trên màn hình, đồ thị nhiệt độ (0x0320). Trạng thái đã có trong telemetry (`solder_state`).
 
 ---
 
-## CHƯƠNG 3: QUY TRÌNH VẬN HÀNH TRẠM HÀN MŨI GOOT RX-80HRT
+## 3. Đồng hồ vạn năng (trang 2)
 
-### 1. Sơ đồ kiểm soát nhiệt độ độc quyền trên Core 1:
-```text
-[RP2350 CORE 1: VÒNG LẶP PID CỨNG 50 HZ (20ms/LẦN)]
-  ├── Ngắt PWM 4ms ➔ Đọc can nhiệt ADC1 (GPIO 27) qua Op-Amp AD8551
-  ├── Tính toán sai số PID (Kp=12.5, Ki=1.8, Kd=4.2)
-  ├── Băm xung MOSFET AOD4184 (GPIO 28) trong 16ms còn lại
-  └── Đọc cảm biến rung SW-18020P (GPIO 22) phát hiện gác tay hàn
-```
+| Nút | Hiển thị |
+| :--- | :--- |
+| V DC | Điện áp DC 0–60 V từ ADS1115 (2 chữ số thập phân). Không thấy ADS1115 thì hiện `V DC: no ADS1115` |
+| CONT | `CONT: BEEP` khi module LM393 báo thông mạch, `CONT: OPEN` khi hở |
+| V AC, OHM | `chua co` |
 
-### 2. Các kịch bản sử dụng thực tế:
-*   **Bắt đầu làm việc (Bật nhiệt):**
-    - Chạm nút **`[ 350°C LEAD-FREE ]`** hoặc **`[ 300°C SMD ]`** trên Trang 3 $\rightarrow$ Mũi Goot đạt 350°C chuẩn xác chỉ trong **4 giây**.
-*   **Hàn mối hàn to / Diện tích Mass lớn (Chế độ Boost):**
-    - Chạm nút đỏ **`[ BOOST +50°C ]`** $\rightarrow$ Nhiệt độ vọt lên $400^\circ\text{C}$ trong vòng 30 giây để bù nhiệt cực mạnh. Sau 30 giây, máy tự động hạ êm về mức $350^\circ\text{C}$ ban đầu.
-*   **Gác tay hàn vào giá đỡ (Cơ chế Tự Động Ngủ Thông Minh):**
-    - Sau **3 phút** tay hàn nằm yên không có rung lắc $\rightarrow$ Máy tự động hạ nhiệt về **`STANDBY (200°C)`** để chống cháy mũi hàn và chống đen mũi.
-    - Sau **10 phút** tiếp tục nằm yên $\rightarrow$ Máy ngắt điện hoàn toàn sang chế độ **`SLEEP (OFF)`** triệt tiêu $100\%$ nguy cơ cháy nổ.
-*   **Cầm tay hàn lên làm việc tiếp:**
-    - Cảm biến rung kích hoạt $\rightarrow$ Core 1 nhận tín hiệu thức dậy ngay lập tức, đốt từ 200°C lên 350°C chỉ mất đúng **3 giây**!
+Chưa có: V AC (ZMPT101B), điện trở, tụ, diode, còi thông mạch, hiển thị dòng/công suất INA226 (đã đo và gửi sang RP2350), HOLD.
 
 ---
 
-## CHƯƠNG 4: QUY TRÌNH ĐO ĐẠC ĐỒNG HỒ VẠN NĂNG SỐ THÔNG MINH (SMART DMM)
+## 4. Dashboard (trang 0)
 
-### 1. Thao tác đo Plug-and-Play (Zero-Soldering):
-1. **Bước 1:** Cắm 2 que đo bắp chuối vào cọc đo DMM. Giữ nguyên chế độ mặc định **`[ AUTO SENSE ]`**.
-2. **Bước 2:** Chạm que đo vào điểm cần kiểm tra:
-   - **Đo Điện Áp Một Chiều (DC):** Đo từ $0.001\text{V}$ đến $60.00\text{V}$ $\rightarrow$ Máy tự nhận diện và hiển thị giá trị DC cực chuẩn qua chip ADC ADS1115 16-bit.
-   - **Đo Điện Lưới Nhà (220V AC):** Đo từ $10\text{V}$ đến $250\text{V AC}$ $\rightarrow$ Biến áp cách ly ZMPT101B kích hoạt, màn hình tự động hiển thị giá trị **True-RMS AC** kèm tần số lưới điện (50Hz).
-   - **Kiểm Tra Thông Mạch (Continuity Test):** Chập 2 đầu que đo ($R < 30\ \Omega$) $\rightarrow$ RP2350 Core 0 kích hoạt ngắt so sánh phần cứng, còi chip **Buzzer (GPIO 29) phát tiếng BÍP tức thì trong $0.1$ mili-giây** (Không hề có độ trễ như đồng hồ vạn năng thông thường).
-   - **Đo Dòng & Công Suất DC (0 - 10A / 20A):** Cắm qua ngõ đo Shunt INA226 $\rightarrow$ Màn hình hiển thị đồng thời Dòng điện (A), Công suất tức thời (W) và Điện năng tiêu thụ (mAh).
+- Ô nhiệt độ (VP 0x0020) hiện **nhiệt độ phòng từ SHT31** nếu có cảm biến.
+- VP 0x0714 hiện nhiệt độ chip RP2350.
+
+Chưa có: giờ NTP, thời tiết, AQI.
 
 ---
 
-## CHƯƠNG 5: QUY TRÌNH ĐO KIỂM MÁY HIỆN SÓNG 2 KÊNH SIÊU TỐC (DUAL SCOPE)
+## 5. Chưa triển khai
 
-### 1. Thao tác vận hành trên màn hình DWIN 7":
-1. **Bước 1:** Mở **Trang 1 (Dual Oscilloscope)**. Cắm que đo BNC 1X/10X vào kênh CH1 hoặc CH2.
-2. **Bước 2:** Chạm nút **`[ AUTO-SET ]`** $\rightarrow$ Khối PIO0 RP2350 tự động quét dải biên độ và tần số tín hiệu, tự động căn chỉnh thang đo `Time/Div` và `Volt/Div` tối ưu nhất.
-3. **Bước 3:** Chạm nút **`[ RUN / STOP ]`** để đóng băng dạng sóng phục vụ việc phân tích chi tiết.
-4. **Bước 4:** Quan sát dải đo tự động hiển thị ở thanh dưới đáy màn hình:
-   - Điện áp đỉnh - đỉnh: $V_{pp}$
-   - Điện áp hiệu dụng: $V_{rms}$
-   - Tần số xung: $\text{Freq}$ (Tối đa hiển thị rõ nét tới dải MHz)
-   - Hệ số đầy xung: $\text{Duty Cycle (\%)} $
-
----
-
-## CHƯƠNG 6: QUY TRÌNH PHÁT SÓNG MẪU DDS & BĂM XUNG PWM
-
-### 1. Thao tác cấu hình máy phát xung:
-1. **Bước 1:** Mở **Trang 4 (Signal Function Generator)**.
-2. **Bước 2:** Chọn dạng sóng mong muốn bằng cách chạm vào các nút:
-   - `[ SINE ∿ ]`: Sóng Sin chuẩn ($1\text{ Hz} - 50\text{ kHz}$) phục vụ kiểm tra âm thanh, Op-Amp.
-   - `[ SQUARE ⎍ ]`: Xung vuông Logic ($1\text{ Hz} - 20\text{ MHz}$) phục vụ kích Clock vi điều khiển.
-   - `[ TRIANGLE ⋀ ]`: Sóng Tam giác tuyến tính.
-   - `[ SAWTOOTH ⩘ ]`: Sóng Răng cưa quét tần số.
-3. **Bước 3:** Chọn biên độ điện áp ngõ ra: Chạm chọn các mức $100\text{mV}$, $1.0\text{V}$, $3.3\text{V}$, $5.0\text{V}$, $12\text{V}$ hoặc $24\text{V}$.
-4. **Bước 4:** Chạm nút **`[ OUTPUT: ON ]`** màu xanh lá cây để kích hoạt phát sóng ra cọc BNC Analog Output.
+| Khối | Ghi chú |
+| :--- | :--- |
+| Máy hiện sóng (trang 1) | Chỉ có kế hoạch chân: [scope_hardware_guide.md](RP2350_Core/src/scope/scope_hardware_guide.md). Nút RUN/STOP, AUTO bị bỏ qua |
+| Máy phát sóng (trang 4) | Bus DAC GP6–GP13 dành sẵn |
+| Macro Deck / USB HID (trang 5) | |
+| Device Manager (trang 6) | |
+| Task Manager qua SSH (trang 7) | ESP32 chưa có SSH client. Nút KILL / RESTART bị bỏ qua có chủ đích: giao diện chưa có chỗ chọn tiến trình, gửi lệnh lúc này có thể kill nhầm |
+| SSH Terminal (trang 8) | |
+| Điều khiển hồng ngoại | ESP32 đã có học lệnh và phát lại bằng RMT (`esp32_ir_rmt.cpp`), chưa có giao diện và chưa lưu NVS |
+| Web dashboard, OTA | |
 
 ---
 
-## CHƯƠNG 7: QUY TRÌNH ĐIỀU KHIỂN HỒNG NGOẠI VẠN NĂNG & HỌC LỆNH (SMART IR)
+## 6. Nạp firmware
 
-### 1. Điều khiển thiết bị gia dụng & Phòng lab:
-1. Mở **Trang IR Remote Hub**.
-2. **Điều khiển Điều hòa (Air Conditioner):** Chọn hãng (Daikin, Panasonic, LG, Casper, Midea) $\rightarrow$ Chọn mức nhiệt độ $24^\circ\text{C}$ và bấm `[ GỬI LỆNH ]` $\rightarrow$ Khối PIO0 RP2350 băm sóng mang chuẩn 38kHz qua LED IR (GPIO 22) phát xa khắp phòng.
-3. **Điều khiển Tivi & Quạt:** Bấm phím Nguồn, Tăng/Giảm âm lượng, Chuyển cổng HDMI hoặc Đảo gió quạt.
+| Phần | Cách nạp |
+| :--- | :--- |
+| RP2350 | Giữ nút BOOTSEL, cắm USB → `cd RP2350_Core && pio run -t upload` (hoặc chép file `.uf2` trong `.pio/build/rp2350/` vào ổ RP2350) |
+| ESP32-C5 | Cắm USB của DevKit → `cd ESP32_C5_Net && pio run -t upload` |
+| Màn hình DWIN | Chép thư mục `DWIN_SET` vào thẻ microSD FAT32, cắm vào màn hình, cấp nguồn, chờ nạp xong rồi rút thẻ |
 
-### 2. Quy trình Học Lệnh Remote Mới (IR Learning Mode):
-1. **Bước 1:** Chạm nút **`[ BẮT ĐẦU HỌC LỆNH ]`** trên màn hình DWIN.
-2. **Bước 2:** Màn hình chuyển sang trạng thái chờ: *"Đang lắng nghe... Hãy chĩa remote vào mắt thu trong vòng 8 giây"*.
-3. **Bước 3:** Chĩa điều khiển gốc vào mắt thu **VS1838B (GPIO 23)** trên mặt trạm và bấm 1 nút cần học.
-4. **Bước 4:** Mắt thu đo chính xác từng micro-giây thời lượng xung $\rightarrow$ Màn hình DWIN hiện thông báo *"Đã học thành công mã phím!"* và tự động lưu chuỗi xung vào bộ nhớ Flash NVS.
-5. **Bước 5:** Nút bấm trên màn hình DWIN được gán mã mới và sẵn sàng phát lại bất kỳ lúc nào!
+Khi nạp ESP32-C5, heater được trở 10 kΩ giữ tắt. Không giữ núm EC11 (IO28 = nút BOOT) khi cắm điện, trừ khi muốn vào chế độ nạp.
 
----
-
-## CHƯƠNG 8: QUY TRÌNH NẠP FLASH & CỨU HỘ FIRMWARE 3 CHIỀU
-
-### 1. Nạp giao diện Màn hình DWIN 7" không cần tháo thẻ nhớ (DGUS Bridge):
-1. Trên màn hình DWIN, vào Cài đặt và chạm nút **`[ DGUS FLASH BRIDGE ]`**.
-2. Cắm cáp USB Type-C từ máy tính PC vào cổng USB của RP2350.
-3. Mở phần mềm **DGUS Tool trên máy tính**, chọn đúng cổng COM của RP2350.
-4. Bấm nút **`Download`** trên phần mềm $\rightarrow$ Giao diện, hình ảnh, font chữ được nạp trực tiếp xuống Flash của màn hình DWIN qua UART0 tốc độ cao.
-
-### 2. Nạp Firmware RP2350 Không Dây Qua Wi-Fi (Wireless SWD OTA):
-1. Mở trình duyệt trên điện thoại hoặc máy tính truy cập: `http://makerstation.local`.
-2. Tại mục **RP2350 Wireless Flash**, bấm chọn tệp tin `firmware_rp2350.bin`.
-3. Bấm **`[ BẮT ĐẦU NẠP ]`**:
-   - ESP32-C5 tự động kéo chân `RUN/RESET` của RP2350 xuống LOW.
-   - ESP32-C5 sử dụng giao thức ARM SWD (chân SWCLK, SWDIO) ghi trực tiếp dữ liệu vào Flash của RP2350.
-   - Sau khi ghi xong, ESP32 thả chân Reset để RP2350 khởi động lại chạy bản firmware mới mà **hoàn toàn không cần cắm dây cáp**!
-
-### 3. Nạp Cứu Hộ ESP32-C5 Khi Bị Treo (USB-to-UART Rescue Bridge):
-1. Cắm cáp USB từ PC vào RP2350.
-2. RP2350 tự động kích hoạt chế độ nạp cứu hộ: Kéo chân `GPIO 21 (IO9) = LOW` và nhấp `GPIO 20 (EN)` để đưa ESP32-C5 vào ROM Bootloader.
-3. Chạy lệnh `esptool.py` hoặc nạp qua PlatformIO/VS Code bình thường. RP2350 đóng vai trò là mạch nạp USB-to-UART trung gian tốc độ 921600 bps.
+Test logic trên PC (không cần board): xem đầu file [tests/test_host.cpp](tests/test_host.cpp).

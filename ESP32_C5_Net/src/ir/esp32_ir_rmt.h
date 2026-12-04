@@ -1,37 +1,30 @@
+// Phát/học lệnh hồng ngoại bằng khối RMT phần cứng của ESP32-C5 (sóng mang 38 kHz do phần cứng tạo).
 #pragma once
 
 #include <Arduino.h>
-#include <stdint.h>
-#include <stdbool.h>
 
-// Định nghĩa chân Hồng ngoại trên ESP32-C5
-#define ESP32_IR_TX_PIN   9   // LED phát hồng ngoại băm xung 38kHz (RMT TX)
-#define ESP32_IR_RX_PIN   11  // Mắt thu hồng ngoại VS1838B (RMT RX)
-
-enum class ACBrandC5 {
-    DAIKIN,
-    PANASONIC,
-    LG,
-    CASPER,
-    MIDEA
-};
+#define ESP32_IR_TX_PIN   9   // LED IR qua transistor (sóng mang 38 kHz)
+#define ESP32_IR_RX_PIN   8   // Mắt thu VS1838B (ngõ ra mức thấp khi có tia IR)
 
 class ESP32SmartIRHub {
 public:
-    ESP32SmartIRHub();
+    // shortcut: RX dùng 2 khối bộ nhớ RMT = 96 symbol, đủ cho NEC/Sony/Samsung (~34 symbol)
+    // nhưng KHÔNG đủ cho frame điều hòa dài (>150 symbol). Cần học remote điều hòa thì chuyển sang RX có DMA.
+    static constexpr size_t MAX_SYMBOLS = 96;
+
     void begin();
 
-    // 1. Điều khiển Điều hòa & Tivi bằng khối phần cứng RMT 38kHz
-    void sendACPower(ACBrandC5 brand, bool powerOn, uint8_t tempC = 24);
-    void sendTVPower(uint8_t tvBrand);
+    // Học lệnh không chặn: gọi startLearning() rồi hỏi learningDone() trong loop()
+    bool startLearning();
+    bool learningDone(rmt_data_t* out, size_t* count);   // out phải chứa được MAX_SYMBOLS
 
-    // 2. Chế độ Học Lệnh qua mắt thu VS1838B (RMT RX)
-    bool captureIRSignal(uint32_t* outTimings, uint16_t* outLen, uint32_t timeoutMs = 8000);
-    void replaySignal(const uint32_t* timings, uint16_t len);
+    bool send(const rmt_data_t* data, size_t count);
 
 private:
-    void transmitRawCarrier(const uint32_t* timings, uint16_t length);
-    bool m_initialized;
+    rmt_data_t m_rx[MAX_SYMBOLS];
+    size_t m_rxCount = 0;
+    bool m_learning = false;
+    bool m_ok = false;
 };
 
 extern ESP32SmartIRHub ESPIRHub;
